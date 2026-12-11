@@ -18,6 +18,7 @@ from food_picker.catalog import (
     restaurant_categories,
 )
 from food_picker.models import Filters, ValidationError
+from food_picker.opening_hours import TAIPEI
 
 
 def test_chinese_and_english_headers_with_optional_columns():
@@ -456,7 +457,7 @@ def test_bundled_workbook_retains_all_rows_codes_and_fields():
     assert sum(restaurant.fast_serve for restaurant in restaurants) == 84
     assert sum(restaurant.slow_eat for restaurant in restaurants) == 37
     assert sum(bool(restaurant.opening_hours) for restaurant in restaurants) == 119
-    assert sum(bool(restaurant.special_opening_hours) for restaurant in restaurants) == 33
+    assert sum(bool(restaurant.special_opening_hours) for restaurant in restaurants) == 37
     assert not any(restaurant.is_closed for restaurant in restaurants)
     assert len(filter_restaurants(restaurants, Filters())) == 119
     assert result.warnings == []
@@ -480,3 +481,31 @@ def test_multi_genre_rows_accept_the_uploaded_header_and_filter_by_each_individu
     assert filter_restaurants(result.restaurants, Filters(price_levels=(1.5,))) == [breakfast]
     assert filter_restaurants(result.restaurants, Filters(categories=("速食",), price_levels=(1.5,))) == []
     assert result.warnings == []
+
+def test_parse_rows_reads_official_note():
+    result = parse_rows([
+        ["Restaurant", "Location", "Genre", "Price",
+         "Available time", "Official note"],
+        ["週六公休店", "School", "Bento", 1,
+         "11:00~14:00", "12月每週六暫停營業"],
+    ])
+    restaurant = result.restaurants[0]
+    assert restaurant.official_note == "12月每週六暫停營業"
+    assert result.warnings == []
+
+def test_open_now_filter_excludes_temporary_closures():
+    restaurants = parse_rows([
+        ["Restaurant", "Location", "Genre", "Price",
+         "Available time", "Official note"],
+        ["週六公休店", "School", "Bento", 1,
+         "11:00~14:00", "12月每週六暫停營業"],
+        ["正常營業店", "School", "Bento", 1,
+         "11:00~14:00", None],
+    ]).restaurants
+    saturday = datetime(2026, 12, 12, 12, 0, tzinfo=TAIPEI)
+    result = filter_restaurants(
+        restaurants,
+        Filters(open_now_only=True),
+        now=saturday,
+    )
+    assert [restaurant.name for restaurant in result] == ["正常營業店"]

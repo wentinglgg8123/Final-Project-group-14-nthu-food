@@ -11,6 +11,7 @@ import unicodedata
 
 from .models import Area, Filters, ParseResult, Restaurant, ValidationError
 from .opening_hours import TAIPEI, is_open_now
+from .temporary_closures import is_closed_today
 
 MAX_DATA_ROWS = 5_000
 LOCATION_LABELS = {
@@ -71,6 +72,7 @@ COLUMN_NAMES = {
     "coordinates": "Coordinates（座標）",
     "opening_hours": "Available time（營業時間）",
     "special_opening_hours": "special available time（特殊營業時間）",
+    "official_note": "Official note",
 }
 COLUMN_ALIASES = {
     "name": ("餐廳名稱", "店家名稱", "餐廳", "店名", "名稱", "name", "restaurant name"),
@@ -85,7 +87,7 @@ TEXT_LIMITS = {
     "id": 100,
     "name": 200, "area": 80, "category": 80, "address": 500, "note": 2_000,
     "location": 80, "genre": 80,
-    "opening_hours": 500, "special_opening_hours": 500,
+    "opening_hours": 500, "special_opening_hours": 500, "official_note": 2_000,
 }
 _NUMBER = re.compile(r"(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)", re.ASCII)
 
@@ -144,6 +146,7 @@ _RICH_COLUMN_ALIASES = {
     "note": ("Comments",),
     "opening_hours": ("Available time", "營業時間"),
     "special_opening_hours": ("special available time", "特殊營業時間"),
+    "official_note": ("Official note",),
 }
 _RICH_HEADER_COLUMNS = {
     **_HEADER_COLUMNS,
@@ -153,7 +156,7 @@ _RICH_HEADER_COLUMNS = {
         for alias in aliases
     },
 }
-_RICH_MARKERS = {"restaurant", "location", "genre", "gener", "oneperson", "dating", "gathering", "fastserve", "sloweat", "coordinates", "comments", "pricelevel", "availabletime", "specialavailabletime"}
+_RICH_MARKERS = {"restaurant", "location", "genre", "gener", "oneperson", "dating", "gathering", "fastserve", "sloweat", "coordinates", "comments", "pricelevel", "availabletime", "specialavailabletime", "officialnote"}
 _CAMPUS = {
     "校內", "學餐", "校內學餐", "清大校內", "清華校內", "清華大學校內",
     "國立清華大學校內", "campus", "oncampus",
@@ -377,6 +380,7 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
             note = _text(cell("note"), "note")
             opening_hours = _text(cell("opening_hours"), "opening_hours") if rich_schema else ""
             special_opening_hours = _text(cell("special_opening_hours"), "special_opening_hours") if rich_schema else ""
+            official_note = _text(cell("official_note"), "official_note") if rich_schema else ""
             price_level = _price_level(cell("price_level")) if rich_schema else None
             flags = {column: _flag(cell(column), column) for column in FLAG_COLUMNS} if rich_schema else {}
             latitude, longitude = None, None
@@ -406,6 +410,7 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
                 location=location, genre=genre, price_level=price_level,
                 latitude=latitude, longitude=longitude, is_closed=_closed(note), **flags,
                 opening_hours=opening_hours, special_opening_hours=special_opening_hours,
+                official_note=official_note,
             ))
             if area == "nearby" and distance is None:
                 warn("校外餐廳未填距離，已匯入但尚未確認是否在 2 公里內；請補上「距離（公里）」", row_number)
@@ -422,7 +427,7 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
     return ParseResult(restaurants, warnings)
 
 
-def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters) -> list[Restaurant]:
+def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters, now: datetime | None = None,) -> list[Restaurant]:
     """Match any selected value per group and apply all filter groups together.
 
     Empty multi-select tuples leave that group unrestricted. Legacy singular
@@ -433,15 +438,22 @@ def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters) -> l
     categories = {_normalise(category) for category in filters.categories}
     excluded_categories = {_normalise(category) for category in filters.excluded_categories}
     price_levels = set(filters.price_levels)
-    now = datetime.now(TAIPEI) if filters.open_now_only else None
+    current_time = (now if now is not None else datetime.now(TAIPEI)) if filters.open_now_only else None
     result = []
     for restaurant in restaurants:
         if restaurant.is_closed and not filters.include_closed:
             continue
-        if now is not None and (restaurant.is_closed or not is_open_now(
-            restaurant.opening_hours, now, special_opening_hours=restaurant.special_opening_hours,
-        )):
-            continue
+        if current_time is not None:
+            if restaurant.is_closed:
+                continue
+            if is_closed_today(restaurant.official_note, current_time):
+                continue
+            if not is_open_now(
+                restaurant.opening_hours,
+                current_time,
+                special_opening_hours=restaurant.special_opening_hours,
+            ):
+                continue
         if restaurant.area == "nearby" and restaurant.distance is not None:
             if not math.isfinite(restaurant.distance) or not 0 <= restaurant.distance <= 2:
                 continue

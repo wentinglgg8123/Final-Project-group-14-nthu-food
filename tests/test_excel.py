@@ -13,6 +13,7 @@ from food_picker.excel import (
     EXCEL_HEADERS,
     LEGACY_HEADERS,
     SCHEDULE_HEADERS,
+    OFFICIAL_NOTE_HEADER,
     MAX_UNCOMPRESSED_BYTES,
     MAX_UPLOAD_BYTES,
     MAX_ZIP_ENTRIES,
@@ -53,7 +54,7 @@ def test_template_uses_full_schema_and_clearly_fictional_examples():
     with BytesIO(content) as stream:
         workbook = load_workbook(stream)
         sheet = workbook.active
-        assert tuple(cell.value for cell in sheet[1]) == EXCEL_HEADERS + SCHEDULE_HEADERS
+        assert tuple(cell.value for cell in sheet[1]) == (EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER)
         assert sheet.freeze_panes == "A2"
         assert sheet["A1"].font.bold
         assert sheet["E1"].comment
