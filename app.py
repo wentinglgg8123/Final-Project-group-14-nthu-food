@@ -341,6 +341,35 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
             st.number_input("最高均消（元）", min_value=0.0, value=None, key="max_price_choice", help="僅適用舊版中文名單中提供均消的資料。")
     filters = read_filters()
     candidates = state.candidates(filters)
+    target = next(
+    (
+        r for r in state.restaurants
+        if r.name == "販冰冰手作甜品"
+    ),
+    None,
+)
+
+    if target is not None:
+        from food_picker.temporary_closures import is_closed_today
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        now = datetime.now(ZoneInfo("Asia/Taipei"))
+
+        st.write("### 暫時診斷")
+        st.write("是否使用內建名單：", state.is_default)
+        st.write("目前名單筆數：", len(state.restaurants))
+        st.write("公告內容：", repr(target.official_note))
+        st.write("目前時間：", now)
+        st.write("是否勾選只顯示營業中：", filters.open_now_only)
+        st.write(
+            "停業公告判斷結果：",
+            is_closed_today(target.official_note, now),
+        )
+        st.write(
+            "是否出現在篩選結果：",
+            any(r.id == target.id for r in candidates),
+        )
     favorite_ids = favorite_draw_ids()
     available = sum(not r.is_closed and (favorite_ids is None or r.id in favorite_ids) for r in candidates)
     st.caption(f"{len(candidates)} 間符合條件 · {available} 間可抽選")
