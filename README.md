@@ -105,6 +105,27 @@ python -m streamlit run app.py
 
 SQL 啟用資料列層級安全性（RLS），不授予匿名瀏覽器直接讀寫權限；由 Python 伺服器使用服務角色金鑰呼叫 Supabase REST API，不需額外安裝 Supabase 套件。目前留言不要求使用者登入，也沒有網站內的審核後台；管理者可在 Supabase **Table Editor** 查閱及刪除留言。
 
+## 使用者帳戶與個人偏好
+
+使用者可建立帳戶、登入、登出、修改顯示名稱，並保存偏好的地點、料理、價格等級、用餐情境與用餐節奏。登入後會載入這些偏好並套用到餐廳篩選；儲存偏好時也會立即更新目前篩選。未登入仍可使用搜尋、篩選與隨機推薦。公開評論仍可匿名發布，不會自動連結至帳戶。
+
+啟用帳戶功能：
+
+1. 在 Supabase 專案開啟 **Authentication → Providers → Email**，確認 Email provider 已啟用；可依部署需要開啟電子郵件確認。
+2. 在 Supabase **SQL Editor** 選擇 **Database**，執行 [sql/user_profiles.sql](sql/user_profiles.sql)。此 migration 建立個人資料表、更新時間觸發器及 RLS；每位登入者只能讀寫自己的資料。
+3. 在 Streamlit Community Cloud 的 **Manage App → Settings → Secrets** 加入：
+
+   ```toml
+   [supabase]
+   url = "https://YOUR_PROJECT.supabase.co"
+   anon_key = "YOUR_PUBLIC_SUPABASE_ANON_KEY"
+   ```
+
+   `anon_key` 是 Supabase 公開 anon/publishable key，**不可填入 `service_role` 金鑰**。可與評論設定使用同一個 Supabase 專案網址。
+4. 儲存並重新啟動應用程式。本機也可填入 `.streamlit/secrets.toml`，或設定 `SUPABASE_URL` 與 `SUPABASE_ANON_KEY` 環境變數。
+
+密碼與驗證 token 只由 Python 伺服器傳送至 Supabase Auth；token 存在目前 Streamlit 工作階段的伺服器端狀態，不放入網址或瀏覽器元件。關閉工作階段後需重新登入。個人資料請求使用登入者 JWT，Supabase RLS 限制資料存取；評論服務維持獨立的既有設定。
+
 ## 取得我的位置與餐廳距離
 
 展開「⌖ 找離我近的餐廳」，按「取得我的位置」並同意瀏覽器定位後，即可依直線距離近到遠排序餐廳。搜尋結果、餐廳卡片、推薦結果與完整名單會顯示距離；沒有座標的店家仍可瀏覽，排序在已知距離後面。
@@ -203,8 +224,12 @@ SQL 啟用資料列層級安全性（RLS），不授予匿名瀏覽器直接讀�
 | `food_picker/search.py` | 店名搜尋與本機讀音、近似拼字建議 |
 | `food_picker/excel.py` | Excel 匯入、範本及結果匯出 |
 | `food_picker/session.py` | 每位訪客獨立的名單與推薦紀錄 |
+| `food_picker/auth.py` | Supabase Auth、登入工作階段及 RLS 個人資料 API |
+| `food_picker/auth_ui.py` | 註冊、登入、登出及個人偏好介面 |
+| `food_picker/preferences.py` | 帳戶偏好的預設值與資料驗證 |
 | `food_picker/presentation.py` | 顯示文字、餐廳卡片與地圖連結 |
 | `food_picker/reviews.py` | Supabase REST 共享留言讀寫與驗證 |
+| `sql/user_profiles.sql` | 建立帳戶個人資料與偏好資料表及 RLS 設定 |
 | `sql/reviews.sql` | 建立留言資料表及 RLS 存取設定 |
 | `sql/upgrade_ratings.sql` | 既有留言資料庫的半星評分升級，保留舊留言 |
 | `.streamlit/secrets.toml.example` | 伺服器端 Supabase 設定範例，不含真實金鑰 |

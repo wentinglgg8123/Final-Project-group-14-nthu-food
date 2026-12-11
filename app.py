@@ -11,6 +11,7 @@ import streamlit as st
 from food_picker.distance import distance_text, nearest_first
 from food_picker.location_ui import render_location
 from food_picker.catalog import location_label, restaurant_categories
+from food_picker.auth_ui import render_account_controls
 from food_picker.defaults import DEFAULT_DATA_PATH
 from food_picker.excel import build_template, export_restaurants, parse_excel
 from food_picker.favorite_controls import (
@@ -192,9 +193,11 @@ def import_dialog() -> None:
 
 
 def render_header() -> None:
-    brand, upload = st.columns([3, 1], vertical_alignment="center")
+    brand, account, upload = st.columns([3, 1, 1], vertical_alignment="center")
     with brand:
         st.html('<header class="brand" id="top"><h1><a href="#discover" class="wordmark">清大食刻表</a></h1><span>找一家，吃頓好的。</span></header>')
+    with account:
+        render_account_controls(picker().restaurants)
     with upload:
         if st.button("匯入 Excel 名單", icon=":material/upload:", width="stretch"):
             import_dialog()

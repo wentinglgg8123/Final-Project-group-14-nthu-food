@@ -1,0 +1,344 @@
+"""Account forms and saved restaurant preferences for the Streamlit page."""
+
+from collections.abc import Mapping, Sequence
+
+import streamlit as st
+
+from .auth import AuthError, AuthSession, SupabaseAuthClient, UserProfile, configured_auth_client
+from .catalog import location_label, restaurant_categories
+from .models import Restaurant
+from .preferences import OCCASIONS, PACES
+
+
+def _client() -> SupabaseAuthClient | None:
+    try:
+        config = st.secrets.get("supabase", {})
+    except FileNotFoundError:
+        config = {}
+    return configured_auth_client(config)
+
+
+def _clear_session() -> None:
+    for key in (
+        "auth_session",
+        "user_profile",
+        "profile_user_id",
+        "profile_form_user_id",
+        "profile_display_name",
+        "profile_locations",
+        "profile_categories",
+        "profile_price_levels",
+        "profile_occasions",
+        "profile_paces",
+        "account_login_email",
+        "account_register_name",
+        "account_register_email",
+    ):
+        st.session_state.pop(key, None)
+    for key in (
+        "location_choices",
+        "category_choices",
+        "price_choices",
+        "occasion_choice",
+        "pace_choice",
+    ):
+        st.session_state[key] = []
+
+
+def _show_notice(notice: object) -> None:
+    if isinstance(notice, tuple) and len(notice) == 2:
+        kind, message = notice
+        if kind in {"error", "success", "info"} and isinstance(message, str):
+            {"error": st.error, "success": st.success, "info": st.info}[kind](message)
+            return
+    if isinstance(notice, str):
+        st.info(notice)
+
+
+def _available_preferences(restaurants: Sequence[Restaurant]) -> tuple[list[str], list[str]]:
+    locations = sorted(
+        {restaurant.location for restaurant in restaurants if restaurant.location},
+        key=location_label,
+    )
+    categories = sorted({
+        category
+        for restaurant in restaurants
+        for category in restaurant_categories(restaurant)
+    })
+    return locations, categories
+
+
+def _apply_preferences(preferences: Mapping[str, list], restaurants: Sequence[Restaurant]) -> None:
+    locations, categories = _available_preferences(restaurants)
+    st.session_state["location_choices"] = [
+        value for value in preferences["locations"] if value in locations
+    ]
+    st.session_state["category_choices"] = [
+        value for value in preferences["categories"] if value in categories
+    ]
+    st.session_state["price_choices"] = list(preferences["price_levels"])
+    st.session_state["occasion_choice"] = list(preferences["occasions"])
+    st.session_state["pace_choice"] = list(preferences["paces"])
+
+
+def _set_account_session(
+    client: SupabaseAuthClient,
+    session: AuthSession,
+    restaurants: Sequence[Restaurant],
+) -> None:
+    st.session_state["auth_session"] = session
+    st.session_state.pop("user_profile", None)
+    st.session_state.pop("profile_user_id", None)
+    profile = client.load_profile(session)
+    st.session_state["user_profile"] = profile
+    st.session_state["profile_user_id"] = session.user_id
+    _apply_preferences(profile.preferences, restaurants)
+
+
+def _load_profile(client: SupabaseAuthClient, session: AuthSession) -> UserProfile:
+    profile = st.session_state.get("user_profile")
+    if isinstance(profile, UserProfile) and profile.user_id == session.user_id:
+        return profile
+    profile = client.load_profile(session)
+    st.session_state["user_profile"] = profile
+    st.session_state["profile_user_id"] = session.user_id
+    return profile
+
+
+def _submit_login(client: SupabaseAuthClient, restaurants: Sequence[Restaurant]) -> None:
+    email = st.session_state.get("account_login_email", "")
+    password = st.session_state.get("account_login_password", "")
+    st.session_state.pop("account_login_password", None)
+    try:
+        session = client.login(email, password)
+        _set_account_session(client, session, restaurants)
+    except AuthError as error:
+        st.session_state["auth_notice"] = ("error", str(error))
+    else:
+        st.session_state.pop("auth_notice", None)
+
+
+def _login_form(client: SupabaseAuthClient | None, restaurants: Sequence[Restaurant]) -> None:
+    st.subheader("登入")
+    with st.form("account_login_form"):
+        st.text_input("電子郵件", key="account_login_email")
+        st.text_input("密碼", type="password", key="account_login_password")
+        st.form_submit_button(
+            "登入",
+            key="account_login_submit",
+            type="primary",
+            disabled=client is None,
+            width="stretch",
+            on_click=_submit_login if client is not None else None,
+            args=(client, restaurants) if client is not None else None,
+        )
+
+
+def _submit_registration(client: SupabaseAuthClient, restaurants: Sequence[Restaurant]) -> None:
+    display_name = st.session_state.get("account_register_name", "")
+    email = st.session_state.get("account_register_email", "")
+    password = st.session_state.get("account_register_password", "")
+    confirm = st.session_state.get("account_register_confirm", "")
+    st.session_state.pop("account_register_password", None)
+    st.session_state.pop("account_register_confirm", None)
+    if password != confirm:
+        st.session_state["auth_notice"] = ("error", "兩次輸入的密碼不一致。")
+        return
+    try:
+        session = client.register(email, password, display_name)
+        if session is not None:
+            _set_account_session(client, session, restaurants)
+    except AuthError as error:
+        st.session_state["auth_notice"] = ("error", str(error))
+    else:
+        if session is None:
+            st.session_state["auth_notice"] = (
+                "success",
+                "註冊資料已送出。請依 Supabase 設定確認電子郵件，再返回登入。",
+            )
+        else:
+            st.session_state.pop("auth_notice", None)
+
+
+def _submit_logout(client: SupabaseAuthClient, session: AuthSession) -> None:
+    try:
+        client.logout(session)
+    except AuthError:
+        _clear_session()
+        st.session_state["auth_notice"] = (
+            "已清除此裝置的登入狀態，但遠端登出未完成；請稍後重試或關閉工作階段。"
+        )
+    else:
+        _clear_session()
+        st.session_state["auth_notice"] = "已登出帳戶。"
+    st.session_state["account_dialog_open"] = False
+
+
+def _registration_form(
+    client: SupabaseAuthClient | None,
+    restaurants: Sequence[Restaurant],
+) -> None:
+    st.subheader("建立帳戶")
+    with st.form("account_register_form"):
+        st.text_input("顯示名稱", max_chars=40, key="account_register_name")
+        st.text_input("電子郵件", key="account_register_email")
+        st.text_input(
+            "密碼",
+            type="password",
+            key="account_register_password",
+            help="至少 8 個字元，仍須符合 Supabase 專案設定的密碼政策。",
+        )
+        st.text_input("再次輸入密碼", type="password", key="account_register_confirm")
+        st.form_submit_button(
+            "註冊",
+            key="account_register_submit",
+            type="primary",
+            disabled=client is None,
+            width="stretch",
+            on_click=_submit_registration if client is not None else None,
+            args=(client, restaurants) if client is not None else None,
+        )
+
+
+def _profile_form(
+    client: SupabaseAuthClient,
+    session: AuthSession,
+    profile: UserProfile,
+    restaurants: Sequence[Restaurant],
+) -> None:
+    if st.session_state.get("profile_form_user_id") != session.user_id:
+        st.session_state["profile_form_user_id"] = session.user_id
+        st.session_state["profile_display_name"] = profile.display_name
+        locations, categories = _available_preferences(restaurants)
+        st.session_state["profile_locations"] = [
+            value for value in profile.preferences["locations"] if value in locations
+        ]
+        st.session_state["profile_categories"] = [
+            value for value in profile.preferences["categories"] if value in categories
+        ]
+        st.session_state["profile_price_levels"] = profile.preferences["price_levels"]
+        st.session_state["profile_occasions"] = profile.preferences["occasions"]
+        st.session_state["profile_paces"] = profile.preferences["paces"]
+
+    locations, categories = _available_preferences(restaurants)
+    st.caption(session.email)
+    with st.form("account_profile_form"):
+        st.text_input("顯示名稱", max_chars=40, key="profile_display_name")
+        st.multiselect(
+            "偏好地點",
+            locations,
+            key="profile_locations",
+            format_func=location_label,
+        )
+        st.multiselect("喜歡的料理", categories, key="profile_categories")
+        st.multiselect(
+            "偏好價格等級",
+            list(range(1, 6)),
+            key="profile_price_levels",
+            format_func=lambda level: "🪙" * level,
+        )
+        st.multiselect("用餐情境", list(OCCASIONS), key="profile_occasions")
+        st.multiselect("用餐節奏", list(PACES), key="profile_paces")
+        submitted = st.form_submit_button(
+            "儲存個人資料與偏好",
+            key="account_profile_submit",
+            type="primary",
+            width="stretch",
+        )
+    if submitted:
+        preferences = {
+            "locations": st.session_state["profile_locations"],
+            "categories": st.session_state["profile_categories"],
+            "price_levels": st.session_state["profile_price_levels"],
+            "occasions": st.session_state["profile_occasions"],
+            "paces": st.session_state["profile_paces"],
+        }
+        try:
+            saved = client.save_profile(
+                session,
+                st.session_state["profile_display_name"],
+                preferences,
+            )
+        except AuthError as error:
+            st.error(str(error))
+        else:
+            st.session_state["user_profile"] = saved
+            _apply_preferences(saved.preferences, restaurants)
+            st.success("個人資料與偏好已儲存，篩選條件也已更新。")
+
+
+@st.dialog("我的帳戶", width="medium")
+def _account_dialog(
+    client: SupabaseAuthClient | None,
+    restaurants: Sequence[Restaurant],
+) -> None:
+    if client is None:
+        st.error("帳戶功能尚未設定，請網站管理員設定 Supabase 專案網址及 anon key。")
+        return
+    session = st.session_state.get("auth_session")
+    if not isinstance(session, AuthSession):
+        if notice := st.session_state.pop("auth_notice", None):
+            _show_notice(notice)
+        login_tab, register_tab = st.tabs(["登入", "註冊"])
+        with login_tab:
+            _login_form(client, restaurants)
+        with register_tab:
+            _registration_form(client, restaurants)
+        return
+
+    st.subheader("個人資料與偏好")
+    try:
+        profile = _load_profile(client, session)
+    except AuthError as error:
+        st.error(str(error))
+    else:
+        _profile_form(client, session, profile, restaurants)
+    st.button(
+        "登出",
+        key="account_logout",
+        width="stretch",
+        on_click=_submit_logout,
+        args=(client, session),
+    )
+
+
+def render_account_controls(restaurants: Sequence[Restaurant]) -> None:
+    """Render the account button, refresh expiring sessions, and open the profile."""
+    try:
+        client = _client()
+    except AuthError as error:
+        client = None
+        st.session_state["auth_configuration_error"] = str(error)
+    else:
+        st.session_state.pop("auth_configuration_error", None)
+
+    session = st.session_state.get("auth_session")
+    if isinstance(session, AuthSession) and client is not None:
+        try:
+            session = client.refresh_if_needed(session)
+        except AuthError:
+            _clear_session()
+            st.session_state["auth_notice"] = "登入狀態已失效，請重新登入。"
+            session = None
+        else:
+            st.session_state["auth_session"] = session
+
+    profile = st.session_state.get("user_profile")
+    label = (
+        profile.display_name
+        if isinstance(session, AuthSession)
+        and isinstance(profile, UserProfile)
+        and profile.display_name
+        else session.email if isinstance(session, AuthSession) else ""
+    )
+    button_label = f"帳戶：{label}" if label else "登入 / 註冊"
+    if st.button(button_label, key="open_account", icon=":material/person:", width="stretch"):
+        st.session_state["account_dialog_open"] = True
+    if notice := st.session_state.pop("auth_notice", None):
+        _show_notice(notice)
+    if error := st.session_state.get("auth_configuration_error"):
+        st.warning(error)
+    elif client is None:
+        st.caption("帳戶服務尚未設定。")
+    if st.session_state.get("account_dialog_open"):
+        _account_dialog(client, restaurants)
