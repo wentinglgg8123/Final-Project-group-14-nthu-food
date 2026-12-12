@@ -274,6 +274,13 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert page.pills(key="pace_choice").value == ["快速上菜"]
     assert "account_login_password" not in page.session_state
 
+    page.pills(key="category_choices").set_value([])
+    page.run()
+    page.button(key="account_profile_apply_preferences").click().run()
+    assert not page.exception
+    assert page.pills(key="category_choices").value == ["速食"]
+    assert account.profile.preferences["categories"] == ["速食"]
+
     page.multiselect(key="profile_categories").set_value(["便當"])
     page.button(key="account_profile_clear_preferences").click().run()
     assert not page.exception

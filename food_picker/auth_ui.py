@@ -121,6 +121,11 @@ def _clear_profile_preferences() -> None:
         st.session_state[key] = []
 
 
+def _apply_saved_preferences(profile: UserProfile, restaurants: Sequence[Restaurant]) -> None:
+    _apply_preferences(profile.preferences, restaurants)
+    st.session_state["profile_notice"] = "已將已儲存的偏好套用到餐廳篩選。"
+
+
 def _load_profile(client: SupabaseAuthClient, session: AuthSession) -> UserProfile:
     profile = st.session_state.get("user_profile")
     if isinstance(profile, UserProfile) and profile.user_id == session.user_id:
@@ -280,6 +285,17 @@ def _profile_form(
             width="stretch",
             on_click=_clear_profile_preferences,
         )
+    st.button(
+        "套用已儲存偏好",
+        key="account_profile_apply_preferences",
+        icon=":material/tune:",
+        help="只更新目前的餐廳篩選，不會修改雲端個人資料。",
+        width="stretch",
+        on_click=_apply_saved_preferences,
+        args=(profile, restaurants),
+    )
+    if notice := st.session_state.pop("profile_notice", None):
+        st.success(notice)
     st.caption("還原或清空只會更新表單；按「儲存個人資料與偏好」後才會寫入帳戶。")
     if submitted:
         preferences = {
