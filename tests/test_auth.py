@@ -157,7 +157,14 @@ def test_profile_reads_and_upserts_only_for_authenticated_user(client, remote):
     assert profile_requests[-1][0].get_header("Authorization") == f"Bearer {ACCESS_TOKEN}"
     assert profile_requests[-1][1]["user_id"] == USER_ID
     assert profile_requests[-1][1]["preferences"]["price_levels"] == [1, 2]
-    assert all(request.get_header("apikey") == ANON_KEY for request, _ in profile_requests)
+    assert all(
+        next(
+            (value for name, value in request.header_items() if name.casefold() == "apikey"),
+            None,
+        )
+        == ANON_KEY
+        for request, _ in profile_requests
+    )
 
 
 @pytest.mark.parametrize("value", [
@@ -266,6 +273,14 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert page.pills(key="occasion_choice").value == ["一個人吃"]
     assert page.pills(key="pace_choice").value == ["快速上菜"]
     assert "account_login_password" not in page.session_state
+
+    page.multiselect(key="profile_categories").set_value(["便當"])
+    page.button(key="account_profile_clear_preferences").click().run()
+    assert not page.exception
+    assert page.multiselect(key="profile_categories").value == []
+    page.button(key="account_profile_restore").click().run()
+    assert not page.exception
+    assert page.multiselect(key="profile_categories").value == ["速食"]
 
     page.multiselect(key="profile_categories").set_value(["便當"])
     page.button(key="account_profile_submit").click().run()

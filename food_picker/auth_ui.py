@@ -95,6 +95,32 @@ def _set_account_session(
     _apply_preferences(profile.preferences, restaurants)
 
 
+def _set_profile_form(profile: UserProfile, restaurants: Sequence[Restaurant]) -> None:
+    locations, categories = _available_preferences(restaurants)
+    st.session_state["profile_form_user_id"] = profile.user_id
+    st.session_state["profile_display_name"] = profile.display_name
+    st.session_state["profile_locations"] = [
+        value for value in profile.preferences["locations"] if value in locations
+    ]
+    st.session_state["profile_categories"] = [
+        value for value in profile.preferences["categories"] if value in categories
+    ]
+    st.session_state["profile_price_levels"] = list(profile.preferences["price_levels"])
+    st.session_state["profile_occasions"] = list(profile.preferences["occasions"])
+    st.session_state["profile_paces"] = list(profile.preferences["paces"])
+
+
+def _clear_profile_preferences() -> None:
+    for key in (
+        "profile_locations",
+        "profile_categories",
+        "profile_price_levels",
+        "profile_occasions",
+        "profile_paces",
+    ):
+        st.session_state[key] = []
+
+
 def _load_profile(client: SupabaseAuthClient, session: AuthSession) -> UserProfile:
     profile = st.session_state.get("user_profile")
     if isinstance(profile, UserProfile) and profile.user_id == session.user_id:
@@ -207,23 +233,15 @@ def _profile_form(
     restaurants: Sequence[Restaurant],
 ) -> None:
     if st.session_state.get("profile_form_user_id") != session.user_id:
-        st.session_state["profile_form_user_id"] = session.user_id
-        st.session_state["profile_display_name"] = profile.display_name
-        locations, categories = _available_preferences(restaurants)
-        st.session_state["profile_locations"] = [
-            value for value in profile.preferences["locations"] if value in locations
-        ]
-        st.session_state["profile_categories"] = [
-            value for value in profile.preferences["categories"] if value in categories
-        ]
-        st.session_state["profile_price_levels"] = profile.preferences["price_levels"]
-        st.session_state["profile_occasions"] = profile.preferences["occasions"]
-        st.session_state["profile_paces"] = profile.preferences["paces"]
+        _set_profile_form(profile, restaurants)
 
     locations, categories = _available_preferences(restaurants)
-    st.caption(session.email)
+    st.caption(f"登入電子郵件：{session.email}")
     with st.form("account_profile_form"):
+        st.markdown("**個人資料**")
         st.text_input("顯示名稱", max_chars=40, key="profile_display_name")
+        st.markdown("**推薦偏好**")
+        st.caption("選擇的偏好會在登入後套用到餐廳篩選；空白代表不限制該項目。")
         st.multiselect(
             "偏好地點",
             locations,
@@ -245,6 +263,24 @@ def _profile_form(
             type="primary",
             width="stretch",
         )
+    restore_col, clear_col = st.columns(2)
+    with restore_col:
+        st.button(
+            "還原已儲存資料",
+            key="account_profile_restore",
+            width="stretch",
+            on_click=_set_profile_form,
+            args=(profile, restaurants),
+        )
+    with clear_col:
+        st.button(
+            "清空偏好",
+            key="account_profile_clear_preferences",
+            type="secondary",
+            width="stretch",
+            on_click=_clear_profile_preferences,
+        )
+    st.caption("還原或清空只會更新表單；按「儲存個人資料與偏好」後才會寫入帳戶。")
     if submitted:
         preferences = {
             "locations": st.session_state["profile_locations"],
