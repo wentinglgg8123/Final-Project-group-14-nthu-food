@@ -50,3 +50,32 @@ def test_google_places_does_not_apply_an_unconfirmed_candidate(monkeypatch):
     assert not page.exception
     updated=page.session_state['picker'].restaurants[0]
     assert updated.id==original_id and updated.latitude==24.9 and updated.longitude==120.98
+
+
+def test_manual_origin_requires_confirmation_and_preserves_previous_filter():
+    page = AppTest.from_file(str(ENTRY), default_timeout=20).run()
+    state = page.session_state['picker']
+    original = UserLocation(24.8, 120.97, 8)
+    state.user_location = original
+    page.session_state['radius_choice'] = '100 公尺'
+    page.run()
+
+    def submit(text):
+        page.text_input(key='origin_coordinates').set_value(text)
+        next(b for b in page.button if b.label == '核對座標').click().run()
+        assert not page.exception
+
+    submit('120.97,24.8')
+    assert 'pending_location' not in page.session_state
+    assert state.user_location == original
+    submit('24.79434,120.99342')
+    assert state.user_location == original
+    page.button(key='discard_origin').click().run()
+    assert 'pending_location' not in page.session_state
+    assert state.user_location == original
+    assert page.session_state['radius_choice'] == '100 公尺'
+    submit('24.79434，120.99342')
+    page.button(key='confirm_origin').click().run()
+    assert not page.exception
+    assert state.user_location == UserLocation(24.79434, 120.99342)
+    assert page.session_state['radius_choice'] == '100 公尺'

@@ -52,8 +52,11 @@ def test_radius_menu_filters_wheel_and_catalog_and_resets_with_location(location
         page = context.new_page()
         page.goto(location_site)
         page.get_by_text('⌖ 找離我近的餐廳', exact=True).click()
+        context.set_geolocation({'latitude': 24.79434, 'longitude': 120.99342})
         page.get_by_role('button', name='⌖ 取得我的位置', exact=True).click()
-        expect(page.get_by_text('已取得你的位置', exact=False)).to_be_visible()
+        page.get_by_role('button', name='先核對目前結果').click()
+        page.get_by_role('button', name='確認使用此位置').click()
+        expect(page.get_by_text('已使用你確認的位置', exact=False)).to_be_visible()
         page.get_by_role('button', name='距離', exact=True).click()
         radius = page.get_by_role('combobox', name='搜尋半徑')
         radius.click()
@@ -91,7 +94,7 @@ def test_granted_location_google_points_nearest_sort_and_clear(location_site, vi
         page = context.new_page()
         errors=[]
         page.on('pageerror',lambda error: errors.append(str(error)))
-        page.add_init_script('''window.geoRequests=0;const original=navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);navigator.geolocation.getCurrentPosition=(...args)=>{window.geoRequests++;return original(...args);};''')
+        page.add_init_script('''window.geoRequests=0;const original=navigator.geolocation.watchPosition.bind(navigator.geolocation);navigator.geolocation.watchPosition=(...args)=>{window.geoRequests++;return original(...args);};''')
         try:
             page.goto(location_site)
             cards=page.locator('.st-key-catalog_grid')
@@ -102,8 +105,13 @@ def test_granted_location_google_points_nearest_sort_and_clear(location_site, vi
             locate=page.get_by_role('button',name='⌖ 取得我的位置',exact=True)
             expect(locate).to_be_visible(timeout=30000)
             assert page.evaluate('window.geoRequests')==0
+            context.set_geolocation({'latitude':24.8,'longitude':120.97,'accuracy':5})
             locate.click()
-            expect(page.get_by_text('已取得你的位置；裝置回報精度約 ±5 公尺。',exact=True)).to_be_visible(timeout=20000)
+            page.get_by_role('button', name='先核對目前結果').click()
+            expect(page.get_by_text('定位精度不足或未取得兩筆', exact=False)).to_be_visible()
+            expect(headings).to_have_text(initial_order)
+            page.get_by_role('button', name='確認使用此位置').click()
+            expect(page.get_by_text('裝置回報精度約 ±5 公尺。定位未通過穩定性檢查',exact=False)).to_be_visible(timeout=20000)
             expect(page.get_by_text('目前 119/119 間餐廳可計算距離。',exact=True)).to_be_visible()
             for name, value in [('包子商行','24.81,120.97'),('麥當勞','https://www.google.com/maps/place/test/@1,2,15z/data=!3d24.8001!4d120.97')]:
                 page.get_by_role('button',name='設定餐廳位置',exact=True).click()
@@ -138,7 +146,7 @@ def test_denied_and_timeout_do_not_replace_catalog(location_site,code,text):
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox'])
         page=browser.new_page()
-        page.add_init_script(f"navigator.geolocation.getCurrentPosition=(ok,fail)=>fail({{code:{code}}});")
+        page.add_init_script(f"navigator.geolocation.watchPosition=(ok,fail)=>fail({{code:{code}}});")
         try:
             page.goto(location_site)
             page.get_by_text('⌖ 找離我近的餐廳',exact=True).click()
@@ -156,7 +164,7 @@ def test_clear_cancels_an_inflight_location_request(location_site):
     with sync_playwright() as p:
         browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox'])
         page=browser.new_page()
-        page.add_init_script('navigator.geolocation.getCurrentPosition=(ok)=>setTimeout(()=>ok({coords:{latitude:24.8,longitude:120.97,accuracy:5}}),800);')
+        page.add_init_script('navigator.geolocation.watchPosition=(ok)=>setTimeout(()=>ok({coords:{latitude:24.8,longitude:120.97,accuracy:5}}),800);')
         try:
             page.goto(location_site)
             page.get_by_text('⌖ 找離我近的餐廳',exact=True).click()
@@ -165,7 +173,61 @@ def test_clear_cancels_an_inflight_location_request(location_site):
             locate.click()
             page.get_by_role('button',name='清除位置',exact=True).click()
             page.wait_for_timeout(1000)  # Outlive the deliberately delayed device callback.
-            expect(page.get_by_text('已取得你的位置',exact=False)).to_have_count(0)
+            expect(page.get_by_role('button',name='確認使用此位置')).to_have_count(0)
             expect(locate).to_be_visible()
+        finally:
+            browser.close()
+
+
+def test_location_agreement_and_manual_correction(location_site):
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.add_init_script("""
+            window.stopped = [];
+            navigator.geolocation.clearWatch = id => stopped.push(id);
+            navigator.geolocation.watchPosition = (ok, fail, options) => {
+                window.options = options;
+                window.fix = (lat, accuracy, age) => ok({
+                    coords: {latitude:lat, longitude:120.99342, accuracy},
+                    timestamp:Date.now() - age,
+                });
+                return 42;
+            };
+        """)
+        try:
+            page.goto(location_site)
+            page.get_by_text('⌖ 找離我近的餐廳', exact=True).click()
+            page.get_by_role('button', name='⌖ 取得我的位置').click()
+            assert page.evaluate('window.options.enableHighAccuracy && window.options.maximumAge === 0')
+            page.evaluate("""() => {
+                fix(24.9, 2, 60000); // cached
+                fix(24.9, 2, 500);   // outlier
+                fix(24.79434, 8, 250);
+            }""")
+            expect(page.locator('[data-status]')).to_contain_text('已取樣 2 次')
+            page.evaluate('fix(24.79438, 12, 0)')
+            expect(page.get_by_text('兩次定位結果相近', exact=False)).to_be_visible()
+            expect(page.get_by_text('24.794340, 120.993420', exact=False)).to_be_visible()
+            assert page.evaluate('window.stopped') == [42]
+            confirm = page.get_by_role('button', name='確認使用此位置')
+            confirm.click()
+            expect(page.get_by_text('已取得你的位置；裝置回報精度約 ±8 公尺。')).to_be_visible()
+            page.get_by_role('button', name='⌖ 更新我的位置').click()
+            page.evaluate('fix(24.9, 850, 0)')
+            page.get_by_role('button', name='先核對目前結果').click()
+            expect(page.get_by_text('定位精度不足', exact=False)).to_be_visible()
+            expect(page.get_by_text('確認前仍沿用原本的位置。')).to_be_visible()
+            page.get_by_role('button', name='手動設定我的位置').click()
+            field = page.get_by_role('textbox', name='我的緯度, 經度')
+            field.fill('24.8, 120.97')
+            page.get_by_role('button', name='核對座標').click()
+            expect(page.get_by_text('24.800000, 120.970000')).to_be_visible()
+            page.keyboard.press('Escape')
+            confirm.click()
+            expect(page.get_by_text('已使用手動設定的位置。')).to_be_visible()
+            assert '120.97' not in page.url
+            page.get_by_role('button', name='清除位置', exact=True).click()
+            expect(page.get_by_text('已使用手動設定的位置。')).to_have_count(0)
         finally:
             browser.close()

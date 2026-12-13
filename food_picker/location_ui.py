@@ -1,10 +1,11 @@
 """Consent-based browser location and explicit Google Maps restaurant coordinates."""
+from math import ceil
 from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v2 as components
 
-from .distance import UserLocation, valid_coordinates, parse_google_coordinates
+from .distance import UserLocation, distance_text, nearest_first, parse_google_coordinates, valid_coordinates
 from .models import ValidationError
 from .places import configured_places_key, find_places
 from .presentation import map_url
@@ -12,7 +13,11 @@ from .presentation import map_url
 ASSETS = Path(__file__).resolve().parents[1] / 'static'
 _control = components.component(
     'browser_location',
-    html='<div class="controls"><button data-locate type="button">⌖ 取得我的位置</button><button data-clear type="button" hidden>清除位置</button><span data-status role="status" aria-live="polite"></span></div>',
+    html="""<div class="controls">
+        <button data-locate type="button">⌖ 取得我的位置</button>
+        <button data-review type="button" hidden>先核對目前結果</button>
+        <button data-clear type="button" hidden>清除位置</button>
+        <span data-status role="status" aria-live="polite"></span></div>""",
     css='\n.controls{display:flex;gap:10px;align-items:center;\nflex-wrap:wrap;font:14px sans-serif;color:#5e6d62}button{border:1px solid #b8cdbd;background:#eef2ed;color:#27624e;border-radius:7px;padding:10px 14px;cursor:pointer}button:focus-visible{outline:3px solid #27624e}button:disabled{opacity:.6;cursor:wait}[hidden]{display:none!important}',
     js=(ASSETS / 'geolocation.js').read_text(encoding='utf-8'),
 )
@@ -32,15 +37,16 @@ def handle_location_event(state, event):
     kind = event.get('kind')
     if kind == 'clear':
         state.user_location = None
+        st.session_state.pop('location_source', None)
+        st.session_state.pop('pending_location', None)
         st.session_state['distance_order'] = '原始順序'
         st.session_state['radius_choice'] = '不限距離'
         st.session_state.pop('custom_radius', None)
         st.session_state.pop('location_error', None)
     elif kind == 'position':
-        origin = UserLocation(event.get('latitude'), event.get('longitude'), event.get('accuracy'))
-        if state.user_location is None:
-            st.session_state['distance_order'] = '距離由近到遠'
-        state.user_location = origin
+        origin = UserLocation(event.get('latitude'), event.get('longitude'), event.get('accuracy', 0))
+        stable = event.get('stable') is True and 0 < (origin.accuracy or 0) <= 30
+        st.session_state['pending_location'] = (origin, 'stable' if stable else 'uncertain')
         st.session_state.pop('location_error', None)
     elif kind == 'error':
         st.session_state['location_error'] = ERRORS.get(event.get('code'), ERRORS['unavailable'])
@@ -106,24 +112,85 @@ def coordinate_dialog(state):
     st.caption('套用的店家座標只保存在目前工作階段。可從餐廳名單的「匯出篩選名單」下載含座標的 Excel，下次再匯入。')
 
 
+def _review_location(state, origin, source):
+    st.markdown("**核對篩選起點**")
+    if source == 'uncertain':
+        st.warning('定位精度不足或未取得兩筆一致的讀值。請核對附近店家，或手動修正座標。')
+    elif source == 'stable':
+        st.caption('兩次定位結果相近，仍請核對實際位置。')
+    else:
+        st.caption('手動輸入的位置')
+    precision = f' · 裝置回報約 ±{ceil(origin.accuracy)} 公尺' if origin.accuracy else ''
+    st.text(f'{origin.latitude:.6f}, {origin.longitude:.6f}{precision}')
+    nearby = nearest_first(state.restaurants, origin)
+    if nearby and valid_coordinates(nearby[0].latitude, nearby[0].longitude):
+        place = nearby[0]
+        st.text(f'名單中最近的店家：{place.name}（{place.location}） · {distance_text(place, origin)}')
+    if state.user_location:
+        st.caption('確認前仍沿用原本的位置。')
+    with st.container(horizontal=True):
+        if st.button('確認使用此位置', type='primary', key='confirm_origin'):
+            if state.user_location is None:
+                st.session_state['distance_order'] = '距離由近到遠'
+            state.user_location = origin
+            st.session_state['location_source'] = source
+            st.session_state.pop('pending_location')
+            st.rerun()
+        if st.button('放棄這次定位', key='discard_origin'):
+            st.session_state.pop('pending_location')
+            st.rerun()
+        if state.user_location and st.button('清除位置', key='clear_origin'):
+            handle_location_event(state, {'kind': 'clear'})
+            st.rerun()
+
+
+def _manual_location():
+    with st.popover('手動設定我的位置'):
+        st.caption('在地圖上長按或右鍵點選你的實際位置，複製緯度和經度後貼到這裡。')
+        with st.form('manual_origin', clear_on_submit=True):
+            value = st.text_input('我的緯度, 經度', placeholder='例如 24.79434, 120.99342',
+                                  max_chars=80, key='origin_coordinates')
+            if st.form_submit_button('核對座標'):
+                try:
+                    if '://' in value:
+                        raise ValidationError()
+                    origin = UserLocation(*parse_google_coordinates(value))
+                except ValidationError:
+                    st.error('請填入有效的「緯度, 經度」，例如 24.79434, 120.99342。')
+                else:
+                    st.session_state['pending_location'] = (origin, 'manual')
+                    st.session_state.pop('location_error', None)
+                    st.rerun()
+
+
 def render_location(state):
     with st.expander('⌖ 找離我近的餐廳', expanded=False):
-        st.caption('按鈕會要求瀏覽器定位。位置傳至本站計算直線距離，只在目前工作階段使用，不寫入評論資料庫或網址。')
-        result = _control(key='location_control', data={'active': state.user_location is not None},
-                          on_event_change=lambda: None)
-        event = result.event
-        if isinstance(event, dict) and event.get('nonce') and event['nonce'] != st.session_state.get('last_location_event'):
-            st.session_state['last_location_event'] = event['nonce']
-            try:
-                handle_location_event(state, event)
-            except ValidationError as error:
-                st.session_state['location_error'] = str(error)
-            st.rerun()
+        st.caption('只在按下定位按鈕後取樣，最多 12 秒。候選位置傳至本站供本次核對，確認後才用於篩選。')
+        if pending := st.session_state.get('pending_location'):
+            _review_location(state, *pending)
+        else:
+            result = _control(key='location_control', data={'active': state.user_location is not None},
+                              on_event_change=lambda: None)
+            event = result.event
+            if isinstance(event, dict) and event.get('nonce') and event['nonce'] != st.session_state.get('last_location_event'):
+                st.session_state['last_location_event'] = event['nonce']
+                try:
+                    handle_location_event(state, event)
+                except ValidationError as error:
+                    st.session_state['location_error'] = str(error)
+                st.rerun()
+        _manual_location()
         if message := st.session_state.get('location_error'):
             st.warning(message + (' 仍使用先前取得的位置，可按清除位置移除。' if state.user_location else ''))
         if state.user_location:
             accuracy = state.user_location.accuracy
-            st.success('已取得你的位置；' + (f'裝置回報精度約 ±{round(accuracy)} 公尺。' if accuracy is not None else '裝置未提供精度。'))
+            if st.session_state.get('location_source') == 'manual':
+                st.success('已使用手動設定的位置。')
+            elif st.session_state.get('location_source') == 'uncertain' or not accuracy or accuracy > 30:
+                precision = f'約 ±{ceil(accuracy)} 公尺' if accuracy else '未知'
+                st.warning(f'已使用你確認的位置，裝置回報精度{precision}。定位未通過穩定性檢查，距離篩選可能有誤差。')
+            else:
+                st.success(f'已取得你的位置；裝置回報精度約 ±{ceil(accuracy)} 公尺。')
             st.selectbox(
                 '餐廳名單排序', ('原始順序', '距離由近到遠'), key='distance_order',
                 format_func=lambda option: '隨機順序' if option == '原始順序' else option,
