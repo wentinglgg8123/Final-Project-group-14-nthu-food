@@ -30,6 +30,7 @@ EXCEL_HEADERS = (
 )
 SCHEDULE_HEADERS = ("Available time", "special available time")
 OFFICIAL_NOTE_HEADER = ("Official note",)
+SEASONAL_HOURS_HEADER = ("Seasonal hours",)
 LEGACY_HEADERS = (
     "餐廳名稱",
     "區域",
@@ -136,7 +137,7 @@ def _write_workbook(headers: Sequence[str], rows: Sequence[Sequence[object]]) ->
         sheet.column_dimensions[get_column_letter(index)].width = width
     for index, header in enumerate(headers[11:], 12):
         sheet.column_dimensions[get_column_letter(index)].width = (
-            38 if header in SCHEDULE_HEADERS or header == "地址" else 18
+            38 if header in SCHEDULE_HEADERS or header in SEASONAL_HOURS_HEADER or header == "地址" else 18
         )
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
@@ -169,10 +170,19 @@ def export_restaurants(restaurants: Sequence[Restaurant]) -> bytes:
     headers = EXCEL_HEADERS + (("區域", "均消", "距離（公里）", "地址") if legacy_extensions else ())
     schedules = any(restaurant.opening_hours or restaurant.special_opening_hours for restaurant in restaurants)
     official_notes = any(restaurant.official_note for restaurant in restaurants)
+    seasonal_hours = any(
+        getattr(restaurant, "seasonal_hours", None)
+        for restaurant in restaurants
+    )
+
     if schedules:
         headers += SCHEDULE_HEADERS
+
     if official_notes:
         headers += OFFICIAL_NOTE_HEADER
+
+    if seasonal_hours:
+        headers += SEASONAL_HOURS_HEADER
     if restaurants:
         headers += ("RestaurantID",)
     rows = []
@@ -201,6 +211,17 @@ def export_restaurants(restaurants: Sequence[Restaurant]) -> bytes:
             values += (restaurant.opening_hours, restaurant.special_opening_hours)
         if official_notes:
             values += (restaurant.official_note,)
+
+        if seasonal_hours:
+            import json
+
+            seasonal_data = getattr(restaurant, "seasonal_hours", None) or []
+            seasonal_text = json.dumps(
+                seasonal_data,
+                ensure_ascii=False,
+            )
+            values += (seasonal_text,)
+
         values += (restaurant.id,)
         rows.append(values)
     return _write_workbook(headers, rows)
@@ -208,7 +229,12 @@ def export_restaurants(restaurants: Sequence[Restaurant]) -> bytes:
 
 def build_template() -> bytes:
     """Return the import schema and opening hours with two fictional examples."""
-    return _write_workbook(EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER,[
-        ("示範・一人食堂", "小吃部", "早餐, 中式料理", 1.5, "O", "", "", "O", "", "", "虛構示範資料，非真實店家", "7:00~19:00", "假日營業時間另行公告"),
-        ("示範・聚餐小館", "清夜", "Chinese", 3, "", "O", "O", "", "O", "", "虛構示範資料，非真實店家", "11:00~20:00", ""),
+    return _write_workbook(
+    EXCEL_HEADERS
+    + SCHEDULE_HEADERS
+    + OFFICIAL_NOTE_HEADER
+    + SEASONAL_HOURS_HEADER,
+    [
+        ("示範・一人食堂", "小吃部", "早餐, 中式料理", 1.5, "O", "", "", "O", "", "", "虛構示範資料，非真實店家", "7:00~19:00", "假日營業時間另行公告", ""),
+        ("示範・聚餐小館", "清夜", "Chinese", 3, "", "O", "O", "", "O", "", "虛構示範資料，非真實店家", "11:00~20:00", "", ""),
     ])

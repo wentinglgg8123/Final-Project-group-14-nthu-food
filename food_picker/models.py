@@ -34,6 +34,7 @@ class Restaurant:
     opening_hours: str = ""
     special_opening_hours: str = ""
     official_note: str = ""
+    seasonal_hours: tuple[dict[str, object], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return plain values suitable for JSON and spreadsheet exports."""

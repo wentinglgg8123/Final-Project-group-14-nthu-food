@@ -493,6 +493,38 @@ def test_parse_rows_reads_official_note():
     assert restaurant.official_note == "12月每週六暫停營業"
     assert result.warnings == []
 
+def test_parse_rows_reads_seasonal_hours():
+    result = parse_rows([
+        ["Restaurant", "Location", "Genre", "Price",
+         "Available time", "Seasonal hours"],
+        ["暑假營業店", "School", "Bento", 1,
+         "11:00~14:00",
+         '[{"season":"暑假","weekdays":[0,1,2,3,4],"hours":["11:00","13:00"]}]'],
+        ["寒暑假營業店", "School", "Bento", 1,
+         "11:00~14:00",
+         '[{"season":"寒暑假","weekdays":null,"hours":["7:00","13:30"]}]'],
+    ])
+
+    summer, all_vacation = result.restaurants
+
+    assert summer.seasonal_hours == (
+        {
+            "season": "暑假",
+            "weekdays": (0, 1, 2, 3, 4),
+            "hours": ("11:00", "13:00"),
+        },
+    )
+
+    assert all_vacation.seasonal_hours == (
+        {
+            "season": "寒暑假",
+            "weekdays": None,
+            "hours": ("7:00", "13:30"),
+        },
+    )
+
+    assert result.warnings == []
+
 def test_open_now_filter_excludes_temporary_closures():
     restaurants = parse_rows([
         ["Restaurant", "Location", "Genre", "Price",

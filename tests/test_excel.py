@@ -22,6 +22,7 @@ from food_picker.excel import (
     parse_excel,
 )
 from food_picker.models import ValidationError
+from food_picker.excel import SEASONAL_HOURS_HEADER
 
 
 def workbook_bytes(rows, second_sheet=None):
@@ -54,7 +55,7 @@ def test_template_uses_full_schema_and_clearly_fictional_examples():
     with BytesIO(content) as stream:
         workbook = load_workbook(stream)
         sheet = workbook.active
-        assert tuple(cell.value for cell in sheet[1]) == (EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER)
+        assert tuple(cell.value for cell in sheet[1]) == (EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER + SEASONAL_HOURS_HEADER)
         assert sheet.freeze_panes == "A2"
         assert sheet["A1"].font.bold
         assert sheet["E1"].comment

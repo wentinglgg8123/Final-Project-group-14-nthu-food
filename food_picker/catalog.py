@@ -73,6 +73,7 @@ COLUMN_NAMES = {
     "opening_hours": "Available time（營業時間）",
     "special_opening_hours": "special available time（特殊營業時間）",
     "official_note": "Official note",
+    "seasonal_hours": "Seasonal hours",
 }
 COLUMN_ALIASES = {
     "name": ("餐廳名稱", "店家名稱", "餐廳", "店名", "名稱", "name", "restaurant name"),
@@ -147,6 +148,7 @@ _RICH_COLUMN_ALIASES = {
     "opening_hours": ("Available time", "營業時間"),
     "special_opening_hours": ("special available time", "特殊營業時間"),
     "official_note": ("Official note",),
+    "seasonal_hours": ("Seasonal hours",),
 }
 _RICH_HEADER_COLUMNS = {
     **_HEADER_COLUMNS,
@@ -156,7 +158,7 @@ _RICH_HEADER_COLUMNS = {
         for alias in aliases
     },
 }
-_RICH_MARKERS = {"restaurant", "location", "genre", "gener", "oneperson", "dating", "gathering", "fastserve", "sloweat", "coordinates", "comments", "pricelevel", "availabletime", "specialavailabletime", "officialnote"}
+_RICH_MARKERS = {"restaurant", "location", "genre", "gener", "oneperson", "dating", "gathering", "fastserve", "sloweat", "coordinates", "comments", "pricelevel", "availabletime", "specialavailabletime", "officialnote", "seasonalhours"}
 _CAMPUS = {
     "校內", "學餐", "校內學餐", "清大校內", "清華校內", "清華大學校內",
     "國立清華大學校內", "campus", "oncampus",
@@ -300,6 +302,76 @@ def _closed(note: str) -> bool:
     text = re.sub(r"\s", "", _normalise(note)).strip("。.!！")
     return text in {"閉店", "已閉店", "關門了", "已關門", "已歇業", "永久歇業"}
 
+def _seasonal_hours(value: object) -> tuple[dict[str, object], ...]:
+    """Parse and validate seasonal opening hours stored as JSON."""
+    if _blank(value):
+        return ()
+
+    if not isinstance(value, str):
+        raise ValidationError("「Seasonal hours」必須使用 JSON 文字格式，已略過")
+
+    try:
+        data = json.loads(value)
+    except json.JSONDecodeError:
+        raise ValidationError("「Seasonal hours」不是有效的 JSON 格式，已略過") from None
+
+    if not isinstance(data, list):
+        raise ValidationError("「Seasonal hours」必須是 JSON 陣列，已略過")
+
+    result = []
+
+    for item in data:
+        if not isinstance(item, dict):
+            raise ValidationError("「Seasonal hours」的每筆資料都必須是物件，已略過")
+
+        season = item.get("season")
+        weekdays = item.get("weekdays")
+        hours = item.get("hours")
+
+        if season not in ("暑假", "寒假", "寒暑假"):
+            raise ValidationError("「Seasonal hours」的 season 格式錯誤，已略過")
+
+        if weekdays is not None:
+            if (
+                not isinstance(weekdays, list)
+                or any(
+                    not isinstance(day, int)
+                    or isinstance(day, bool)
+                    or day not in range(7)
+                    for day in weekdays
+                )
+            ):
+                raise ValidationError("「Seasonal hours」的 weekdays 必須是 0～6 的陣列或 null，已略過")
+
+            if len(set(weekdays)) != len(weekdays):
+                raise ValidationError("「Seasonal hours」的 weekdays 不可重複，已略過")
+
+            weekdays = tuple(weekdays)
+
+        if (
+            not isinstance(hours, list)
+            or len(hours) != 2
+            or any(
+                not isinstance(time, str)
+                or not re.fullmatch(r"\d{1,2}:\d{2}", time)
+                for time in hours
+            )
+        ):
+            raise ValidationError("「Seasonal hours」的 hours 必須包含開始與結束時間，已略過")
+
+        # 確認時間確實有效，例如 25:90 不合法
+        for time in hours:
+            hour, minute = map(int, time.split(":"))
+            if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                raise ValidationError("「Seasonal hours」包含無效時間，已略過")
+
+        result.append({
+            "season": season,
+            "weekdays": weekdays,
+            "hours": tuple(hours),
+        })
+
+    return tuple(result)
 
 def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
     """Read the first nonempty row as headers; warnings use Excel row numbers.
@@ -381,6 +453,7 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
             opening_hours = _text(cell("opening_hours"), "opening_hours") if rich_schema else ""
             special_opening_hours = _text(cell("special_opening_hours"), "special_opening_hours") if rich_schema else ""
             official_note = _text(cell("official_note"), "official_note") if rich_schema else ""
+            seasonal_hours = (_seasonal_hours(cell("seasonal_hours")) if rich_schema else ())
             price_level = _price_level(cell("price_level")) if rich_schema else None
             flags = {column: _flag(cell(column), column) for column in FLAG_COLUMNS} if rich_schema else {}
             latitude, longitude = None, None
@@ -409,8 +482,10 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
                 restaurant_id, name, area, category, price, distance, address, note,
                 location=location, genre=genre, price_level=price_level,
                 latitude=latitude, longitude=longitude, is_closed=_closed(note), **flags,
-                opening_hours=opening_hours, special_opening_hours=special_opening_hours,
+                opening_hours=opening_hours,
+                special_opening_hours=special_opening_hours,
                 official_note=official_note,
+                seasonal_hours=seasonal_hours,
             ))
             if area == "nearby" and distance is None:
                 warn("校外餐廳未填距離，已匯入但尚未確認是否在 2 公里內；請補上「距離（公里）」", row_number)
