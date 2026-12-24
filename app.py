@@ -23,6 +23,7 @@ from food_picker.presentation import (
     area_label, coin_label, feature_labels, food_icon, hours_html, map_url, poster_tone,
     price_html, price_legend_html, restaurant_card, table_rows,
 )
+from food_picker.recommendations import RecommendationPreferences, rank_restaurants
 from food_picker.radius_ui import render_radius_menu, render_radius_preview, selected_radius
 from food_picker.reviews import ReviewError, configured_review_store
 from food_picker.review_ui import render_reviews
@@ -36,6 +37,8 @@ FILTER_DEFAULTS = {
     "location_choices": [], "category_choices": [], "excluded_category_choices": [], "price_choices": [],
     "occasion_choice": [], "pace_choice": [], "query_choice": "", "include_closed": False,
     "max_price_choice": None, "radius_choice": "不限距離", "custom_radius": None, "open_now_only": False,
+    "recommendation_budget_level": 3, "recommendation_distance_weight": 3,
+    "recommendation_price_weight": 3,
 }
 CATALOG_PAGE_SIZE = 6
 SEARCH_PAGE_SIZE = 3
@@ -141,7 +144,7 @@ def pick_meal() -> None:
     state, filters, favorite_ids = picker(), read_filters(), favorite_draw_ids()
     draw_state = recommendation_picker(state, favorite_ids)
     previous_id = state.selected.id if state.selected else None
-    selected = draw_state.choose(filters)
+    selected = draw_state.choose_recommended(filters, read_recommendation_preferences())
     state.selected, state.history = draw_state.selected, draw_state.history
     if selected is not None and st.session_state.get("wheel_mode", True):
         spin = st.session_state.get("wheel_round", 0) + 1
@@ -275,11 +278,11 @@ def render_source(state: PickerSession) -> None:
         info, action = st.columns([3, 1], vertical_alignment="center")
         with info:
             if state.is_default:
-                st.markdown(f"**內建餐廳名單** · {len(state.restaurants)} 筆資料 · {available} 間可抽選")
+                st.markdown(f"**內建餐廳名單** · {len(state.restaurants)} 筆資料 · {available} 間可推薦")
                 st.caption("已註記歇業的店家會保留供查詢，不參與推薦。")
             else:
                 st.html('<p class="source-filename"><strong>目前名單：</strong> ' + escape(str(state.filename)) + '</p>')
-                st.caption(f"{len(state.restaurants)} 筆資料 · {available} 間可抽選 · 僅保留於目前工作階段")
+                st.caption(f"{len(state.restaurants)} 筆資料 · {available} 間可推薦 · 僅保留於目前工作階段")
         with action:
             if state.is_default:
                 st.html('<span class="source-badge"><span></span> 內建完整名單</span>')
@@ -346,7 +349,7 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
     candidates = state.candidates(filters)
     favorite_ids = favorite_draw_ids()
     available = sum(not r.is_closed and (favorite_ids is None or r.id in favorite_ids) for r in candidates)
-    st.caption(f"{len(candidates)} 間符合條件 · {available} 間可抽選")
+    st.caption(f"{len(candidates)} 間符合條件 · {available} 間可推薦")
     if state.user_location is not None and filters.radius_meters is not None:
         render_radius_preview(state.user_location, filters.radius_meters, candidates)
     return filters, candidates
@@ -357,6 +360,37 @@ def refresh_open_restaurants(filters: Filters, displayed_ids: tuple[str, ...]) -
     if tuple(r.id for r in picker().candidates(filters)) != displayed_ids:
         st.session_state.pop("wheel_animation", None)
         st.rerun()
+
+
+def read_recommendation_preferences() -> RecommendationPreferences:
+    return RecommendationPreferences(
+        budget_level=st.session_state.get("recommendation_budget_level", 3),
+        distance_weight=st.session_state.get("recommendation_distance_weight", 3),
+        price_weight=st.session_state.get("recommendation_price_weight", 3),
+    )
+
+
+def render_recommendation_preferences() -> RecommendationPreferences:
+    with st.expander("調整推薦偏好"):
+        st.select_slider(
+            "預算目標", options=[1, 2, 3, 4, 5], value=3,
+            format_func=coin_label, key="recommendation_budget_level",
+        )
+        st.slider(
+            "距離重要程度", min_value=0, max_value=5, value=3,
+            key="recommendation_distance_weight",
+            help="0 代表不納入距離；需要定位且餐廳有座標才會計分。",
+        )
+        st.slider(
+            "價格符合度重要程度", min_value=0, max_value=5, value=3,
+            key="recommendation_price_weight",
+            help="0 代表不納入預算；未提供價位的店家不會因而扣分。",
+        )
+        st.caption(
+            "各權重可設為 0–5。距離採直線，5 公里對應 0 分；價格依金幣級距與預算目標的差距計分。"
+            "缺少的資料不納入計算，分數不是店家評價。"
+        )
+    return read_recommendation_preferences()
 
 
 def render_recommendation_result(
@@ -401,13 +435,16 @@ def shuffled_restaurants(restaurants: list[Restaurant], key: str) -> list[Restau
 def render_recommendation(
     state: PickerSession, filters: Filters, candidates: list[Restaurant], access: PageReviews,
 ) -> None:
+    preferences = render_recommendation_preferences()
     favorite_ids = favorite_draw_ids()
     eligible = [r for r in candidates if not r.is_closed and (favorite_ids is None or r.id in favorite_ids)]
+    ranked = rank_restaurants(eligible, preferences, state.user_location)
+    eligible = [item.restaurant for item in ranked]
     selected_id = state.selected.id if state.selected else None
     current = next((r for r in eligible if r.id == selected_id), None)
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.subheader("隨機推薦", anchor=False, width="stretch")
-        mode = st.toggle("輪盤模式", value=True, key="wheel_mode", width="content")
+        st.subheader("依偏好推薦", anchor=False, width="stretch")
+        mode = st.toggle("輪盤動畫", value=True, key="wheel_mode", width="content")
     if mode and eligible:
         eligible = shuffled_restaurants(eligible, "wheel_order")
     spin, previous_id = None, None
@@ -433,9 +470,15 @@ def render_recommendation(
     if mode and eligible:
         render_wheel_entries(eligible)
     if len(eligible) == 1:
-        st.caption("目前只有 1 間可抽選，會推薦同一家。")
+        st.caption("目前只有 1 間可推薦，會推薦同一家。")
     if current is not None:
         render_recommendation_result(state, current, access, animate=mode and spin is not None)
+    with st.container(key="recommendation_ranking"):
+        st.subheader("加權推薦排行", anchor=False)
+        st.caption("依你的距離與預算權重排序；同分時依名單順序。")
+        for index, item in enumerate(ranked[:5], start=1):
+            st.markdown(f"**{index}. {escape(item.restaurant.name)}** · 偏好符合度 {item.score:.0f}/100")
+            st.caption(" · ".join(item.reasons))
 
 
 def render_rail(title: str, subtitle: str, restaurants: list[Restaurant], key: str) -> None:

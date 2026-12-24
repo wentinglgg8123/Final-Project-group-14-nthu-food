@@ -194,7 +194,7 @@ def _query(page, value):
 def _expect_count(page, count, available=None):
     available = count if available is None else available
     _wait_idle(page)
-    counter = page.get_by_text(f"{count} 間符合條件 · {available} 間可抽選", exact=True)
+    counter = page.get_by_text(f"{count} 間符合條件 · {available} 間可推薦", exact=True)
     expect(counter).to_have_count(1)
     expect(counter).to_be_visible()
 
@@ -209,7 +209,7 @@ def _download_rows(page, button_name, destination):
     return rows
 
 
-def test_default_catalog_is_shared_and_random_recommendations_do_not_repeat(page):
+def test_default_catalog_uses_weighted_recommendations_without_consecutive_repeats(page):
     expect(page.get_by_text("FOODFLIX", exact=True)).to_have_count(0)
     expect(page.get_by_role("combobox")).to_have_count(0)
     toolbar = page.get_by_role("toolbar", name="食物種類", exact=True)
@@ -371,7 +371,7 @@ def test_default_catalog_is_shared_and_random_recommendations_do_not_repeat(page
         previous = result.inner_text()
         expect(winner_label).to_have_text(previous)
         assert previous in pool
-    page.get_by_text("輪盤模式", exact=True).click()
+    page.get_by_text("輪盤動畫", exact=True).click()
     expect(page.locator(".restaurant-wheel")).to_have_count(0)
     _wait_idle(page)
     page.get_by_role("button", name="再推薦一家", exact=True).click()
@@ -900,7 +900,7 @@ def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
     first = result.inner_text()
     assert first in {"包子商行", "麥當勞"}
 
-    page.get_by_text("輪盤模式", exact=True).click()
+    page.get_by_text("輪盤動畫", exact=True).click()
     expect(pool).to_have_count(0)
     _wait_idle(page)
     expect(result).to_have_count(1)

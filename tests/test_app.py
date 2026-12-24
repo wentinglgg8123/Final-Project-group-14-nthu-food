@@ -11,6 +11,7 @@ from streamlit.testing.v1 import AppTest
 from food_picker import catalog
 from food_picker.catalog import parse_rows
 from food_picker.excel import EXCEL_HEADERS, LEGACY_HEADERS
+from food_picker.recommendations import RecommendationPreferences, rank_restaurants
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
@@ -59,6 +60,30 @@ def test_pick_renders_real_recommendation_without_consecutive_repeats(app):
     assert len(state.history) == 2
 
 
+def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
+    state = app.session_state["picker"]
+    preferences = RecommendationPreferences(budget_level=1, distance_weight=0, price_weight=5)
+    app.select_slider(key="recommendation_budget_level").set_value(1)
+    app.slider(key="recommendation_distance_weight").set_value(0)
+    app.slider(key="recommendation_price_weight").set_value(5)
+    app.run()
+    expected = rank_restaurants(
+        [restaurant for restaurant in state.restaurants if not restaurant.is_closed],
+        preferences,
+    )[0].restaurant
+
+    app.button(key="pick_meal").click().run()
+
+    assert not app.exception
+    assert app.session_state["picker"].selected == expected
+    assert app.select_slider(key="recommendation_budget_level").value == 1
+    assert app.slider(key="recommendation_distance_weight").value == 0
+    assert app.slider(key="recommendation_price_weight").value == 5
+    assert any("加權推薦排行" in item.value for item in app.subheader)
+    assert any("偏好符合度" in item.value for item in app.markdown)
+    assert any("目標 1 級" in item.value for item in app.caption)
+
+
 def test_location_genre_price_and_occasion_filters_combine_on_actual_data(app):
     app.pills(key="location_choices").set_value(["小吃部"])
     app.pills(key="category_choices").set_value(["速食"])
@@ -88,7 +113,7 @@ def test_open_now_filter_uses_taipei_schedule_for_list_and_draw(app, monkeypatch
     assert "楊家古早味美食" in open_names
     assert "懷香臭臭鍋" not in open_names
     assert "方糰子" not in open_names
-    assert any(caption.value == "107 間符合條件 · 107 間可抽選" for caption in app.caption)
+    assert any(caption.value == "107 間符合條件 · 107 間可推薦" for caption in app.caption)
     app.button(key="pick_meal").click().run()
     assert not app.exception
     assert app.session_state["picker"].selected.name in open_names

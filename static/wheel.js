@@ -157,7 +157,7 @@ export default function ({ parentElement, data }) {
     wheel.dataset.wheelStopped = "";
     if (motion && !sparse) fitZoom();
     wheel.removeAttribute("data-wheel-spinning");
-    status.textContent = `抽到 ${names[winner]}`;
+    status.textContent = `推薦給你 ${names[winner]}`;
   };
   if (!motion) {
     showWinner();

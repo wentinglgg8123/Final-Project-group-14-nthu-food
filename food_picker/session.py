@@ -8,6 +8,7 @@ from .models import ValidationError
 from .catalog import choose_restaurant, filter_restaurants
 from .defaults import load_default_catalog
 from .models import Filters, ParseResult, Restaurant
+from .recommendations import RecommendationPreferences, rank_restaurants
 
 
 @dataclass
@@ -73,6 +74,20 @@ class PickerSession:
         previous_id = self.selected.id if self.selected else None
         eligible = [restaurant for restaurant in self.candidates(filters) if not restaurant.is_closed]
         self.selected = choose_restaurant(eligible, previous_id, rng)
+        if self.selected:
+            self.history = [self.selected, *[r for r in self.history if r.id != self.selected.id]][:3]
+        return self.selected
+
+    def choose_recommended(
+        self, filters: Filters, preferences: RecommendationPreferences,
+    ) -> Restaurant | None:
+        previous_id = self.selected.id if self.selected else None
+        eligible = [restaurant for restaurant in self.candidates(filters) if not restaurant.is_closed]
+        ranked = rank_restaurants(eligible, preferences, self.user_location)
+        self.selected = next(
+            (item.restaurant for item in ranked if item.restaurant.id != previous_id),
+            ranked[0].restaurant if ranked else None,
+        )
         if self.selected:
             self.history = [self.selected, *[r for r in self.history if r.id != self.selected.id]][:3]
         return self.selected
