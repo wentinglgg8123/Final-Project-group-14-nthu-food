@@ -867,7 +867,7 @@ def test_favorites_sync_between_cards_and_survive_reload(page):
 
 
 def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
-    switch = page.get_by_role("switch", name="只抽我的最愛", exact=True)
+    switch = page.get_by_role("switch", name="只推薦我的最愛", exact=True)
     pick = page.locator(".st-key-pick_meal button")
     expect(switch).not_to_be_checked()
     switch.check()

@@ -23,7 +23,9 @@ from food_picker.presentation import (
     area_label, coin_label, feature_labels, food_icon, hours_html, map_url, poster_tone,
     price_html, price_legend_html, restaurant_card, table_rows,
 )
-from food_picker.recommendations import RecommendationPreferences, rank_restaurants
+from food_picker.recommendations import (
+    RankedRestaurant, RecommendationPreferences, rank_restaurants,
+)
 from food_picker.radius_ui import render_radius_menu, render_radius_preview, selected_radius
 from food_picker.reviews import ReviewError, configured_review_store
 from food_picker.review_ui import render_reviews
@@ -337,7 +339,7 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
         st.caption("半枚級距符合相鄰兩組，例如 1.5 可選 1 或 2 枚。用餐情境、節奏需同時符合各自選取的項目。")
         render_filter_group("排除料理種類", cuisine_options, "excluded_category_choices")
         st.caption("選取後，含有這些料理標籤的餐廳都會被排除。")
-        st.checkbox("包含已註記歇業店家", key="include_closed", help="僅供瀏覽與查詢；歇業店家不參與隨機推薦。")
+        st.checkbox("包含已註記歇業店家", key="include_closed", help="僅供瀏覽與查詢；歇業店家不參與推薦。")
         st.checkbox(
             "只顯示目前營業的餐廳",
             key="open_now_only",
@@ -373,7 +375,7 @@ def read_recommendation_preferences() -> RecommendationPreferences:
 def render_recommendation_preferences() -> RecommendationPreferences:
     with st.expander("調整推薦偏好"):
         st.select_slider(
-            "預算目標", options=[1, 2, 3, 4, 5], value=3,
+            "預算目標", options=[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5], value=3,
             format_func=coin_label, key="recommendation_budget_level",
         )
         st.slider(
@@ -394,7 +396,8 @@ def render_recommendation_preferences() -> RecommendationPreferences:
 
 
 def render_recommendation_result(
-    state: PickerSession, current: Restaurant, access: PageReviews, *, animate: bool,
+    state: PickerSession, current: Restaurant, access: PageReviews,
+    recommendation: RankedRestaurant, *, animate: bool,
 ) -> None:
     with st.container(key="wheel_reveal" if animate else "pick_result"):
         tags = ''.join(f'<span class="tag">{escape(label)}</span>' for label in feature_labels(current))
@@ -410,6 +413,8 @@ def render_recommendation_result(
             f'<p class="result-note">{escape(current.note or "名單沒有額外備註，出發前記得確認營業資訊。")}</p>'
             '</div></section>'
         )
+        st.caption(f"偏好符合度 {recommendation.score:.0f}/100")
+        st.caption("推薦理由：" + " · ".join(recommendation.reasons))
         if state.user_location is not None:
             st.caption(distance_text(current, state.user_location))
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
@@ -420,6 +425,36 @@ def render_recommendation_result(
         with st.container(key="recommendation_reviews"):
             render_reviews(current, access.store, reviews.get(current.id, []),
                            load_error=access.failed, context="recommendation")
+
+
+def render_tutorial() -> None:
+    with st.expander("新手教學｜快速找到下一餐"):
+        first, second = st.columns(2, gap="medium")
+        with first:
+            st.markdown(
+                "**1. 搜尋或篩選**  \n"
+                "輸入店名可直接找店；也可依地點、料理、價格和用餐情境縮小候選名單。"
+            )
+            st.markdown(
+                "**2. 設定你的偏好**  \n"
+                "在「調整推薦偏好」選預算目標，再調整距離與價格符合度權重。權重設為 0 "
+                "就不考慮該項；預算支援半級。"
+            )
+        with second:
+            st.markdown(
+                "**3. 開始推薦**  \n"
+                "按「幫我決定這一餐」，系統會推薦排名最高的店，並顯示前 5 名與推薦理由。"
+                "再按一次會優先避開上一間。"
+            )
+            st.markdown(
+                "**想找附近的店？**  \n"
+                "先取得並確認你的位置，再設定距離半徑。距離用直線計算；未定位或店家缺座標時，"
+                "距離不會納入計分。"
+            )
+        st.caption(
+            "推薦分數是你設定的偏好符合度，不是店家評價；缺少價格或座標資料的因素不計分。"
+            "點星號收藏餐廳後，可開啟「只推薦我的最愛」。"
+        )
 
 
 def shuffled_restaurants(restaurants: list[Restaurant], key: str) -> list[Restaurant]:
@@ -472,7 +507,10 @@ def render_recommendation(
     if len(eligible) == 1:
         st.caption("目前只有 1 間可推薦，會推薦同一家。")
     if current is not None:
-        render_recommendation_result(state, current, access, animate=mode and spin is not None)
+        current_rank = next(item for item in ranked if item.restaurant.id == current.id)
+        render_recommendation_result(
+            state, current, access, current_rank, animate=mode and spin is not None,
+        )
     with st.container(key="recommendation_ranking"):
         st.subheader("加權推薦排行", anchor=False)
         st.caption("依你的距離與預算權重排序；同分時依名單順序。")
@@ -557,6 +595,7 @@ def main() -> None:
     access = PageReviews()
     render_search(state, access)
     render_header()
+    render_tutorial()
     render_favorites()
     render_location(state)
     with st.container(border=True, key="filters_panel"):

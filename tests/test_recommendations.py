@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from food_picker.defaults import load_default_catalog
 from food_picker.distance import UserLocation
 from food_picker.models import Filters
@@ -61,3 +63,19 @@ def test_session_selects_highest_rank_and_advances_without_repeating():
     assert session.choose_recommended(Filters(), preferences) == near
     assert session.choose_recommended(Filters(), preferences) == far
     assert session.history == [far, near]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"budget_level": 0.5},
+        {"budget_level": 2.25},
+        {"budget_level": float("nan")},
+        {"distance_weight": -1},
+        {"price_weight": 6},
+        {"distance_weight": True},
+    ],
+)
+def test_invalid_recommendation_preferences_are_rejected(values):
+    with pytest.raises(ValueError):
+        RecommendationPreferences(**values)

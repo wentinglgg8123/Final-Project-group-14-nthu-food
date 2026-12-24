@@ -62,8 +62,8 @@ def test_pick_renders_real_recommendation_without_consecutive_repeats(app):
 
 def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
     state = app.session_state["picker"]
-    preferences = RecommendationPreferences(budget_level=1, distance_weight=0, price_weight=5)
-    app.select_slider(key="recommendation_budget_level").set_value(1)
+    preferences = RecommendationPreferences(budget_level=1.5, distance_weight=0, price_weight=5)
+    app.select_slider(key="recommendation_budget_level").set_value(1.5)
     app.slider(key="recommendation_distance_weight").set_value(0)
     app.slider(key="recommendation_price_weight").set_value(5)
     app.run()
@@ -76,12 +76,17 @@ def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
 
     assert not app.exception
     assert app.session_state["picker"].selected == expected
-    assert app.select_slider(key="recommendation_budget_level").value == 1
+    assert app.select_slider(key="recommendation_budget_level").value == 1.5
     assert app.slider(key="recommendation_distance_weight").value == 0
     assert app.slider(key="recommendation_price_weight").value == 5
     assert any("加權推薦排行" in item.value for item in app.subheader)
     assert any("偏好符合度" in item.value for item in app.markdown)
-    assert any("目標 1 級" in item.value for item in app.caption)
+    assert any("目標 1.5 級" in item.value for item in app.caption)
+
+
+def test_beginner_tutorial_is_available_and_explains_the_recommendation(app):
+    assert any("新手教學" in item.label for item in app.get("expander"))
+    assert any("缺少價格或座標資料" in item.value for item in app.caption)
 
 
 def test_location_genre_price_and_occasion_filters_combine_on_actual_data(app):
