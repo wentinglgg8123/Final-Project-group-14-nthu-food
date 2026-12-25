@@ -17,7 +17,7 @@ PRICE_RANGES = {
 }
 
 # Display ranges are independent of the integer buttons that match a half level.
-_DISPLAY_PRICE_RANGES = {
+DISPLAY_PRICE_RANGES = {
     **PRICE_RANGES,
     1.5: "NT$0–150",
     2.5: "NT$100–300",
@@ -67,7 +67,7 @@ def price_label(restaurant: Restaurant) -> str:
     level = restaurant.price_level
     coins = coin_label(level)
     if level is not None and coins != "價格未提供":
-        return f"{coins} · {_DISPLAY_PRICE_RANGES[level]}"
+        return f"{coins} · {DISPLAY_PRICE_RANGES[level]}"
     return f"NT$ {number_label(restaurant.price)}" if restaurant.price is not None else "價格未提供"
 
 
@@ -80,7 +80,7 @@ def price_html(restaurant: Restaurant) -> str:
     coins += '<span class="price-half-coin" aria-hidden="true"><span>🪙</span></span>'
     return (
         f'<span class="price-coins" role="img" aria-label="{number_label(level)} 枚金幣">{coins}</span>'
-        f' · {_DISPLAY_PRICE_RANGES[level]}'
+        f' · {DISPLAY_PRICE_RANGES[level]}'
     )
 
 

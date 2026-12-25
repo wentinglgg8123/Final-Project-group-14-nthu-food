@@ -1,9 +1,14 @@
 [server]
 headless = true
+runOnSave = true
 address = "0.0.0.0"
 port = 8501
 maxUploadSize = 5
 enableStaticServing = true
+
+[runner]
+# Queue closely spaced file changes instead of starting overlapping script runs.
+fastReruns = false
 
 [browser]
 gatherUsageStats = false

@@ -296,6 +296,16 @@ def test_each_filter_group_can_select_all_and_clear_without_affecting_other_grou
         assert len(names(app)) == 119
 
 
+@pytest.mark.parametrize("entry", ["app.py", "streamlit_app.py"])
+def test_half_coin_range_in_price_menu_and_catalog(entry):
+    page = AppTest.from_file(str(APP_PATH.with_name(entry)), default_timeout=20).run()
+    assert not page.exception
+    assert any("1.5 枚（NT$0–150）" in caption.value for caption in page.caption)
+    prices = page.dataframe[0].value.set_index("餐廳名稱")["價格"]
+    for name in ("金元寶餃子大王", "阿宏師涼麵嘉義雞肉飯(新竹清大光復店)"):
+        assert prices[name] == "🪙 × 1.5 · NT$0–150"
+
+
 def test_coin_prices_have_the_range_legend_and_readable_table_values(app):
     displayed = [" ".join(part for part in (option.content_icon, option.content) if part)
                  for option in app.pills(key="price_choices").proto.options]

@@ -20,7 +20,7 @@ from food_picker.favorite_controls import (
 )
 from food_picker.models import Filters, Restaurant, ValidationError
 from food_picker.presentation import (
-    area_label, coin_label, feature_labels, food_icon, hours_html, map_url, poster_tone,
+    DISPLAY_PRICE_RANGES, area_label, coin_label, feature_labels, food_icon, hours_html, map_url, poster_tone,
     price_html, price_legend_html, restaurant_card, table_rows,
 )
 from food_picker.recommendations import (
@@ -332,7 +332,11 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
             render_radius_menu(state.user_location)
         prices, occasions, paces = st.columns(3, gap="small")
         with prices:
-            render_filter_group("價格等級", list(range(1, 6)), "price_choices", coin_label, help_text="半枚級距符合相鄰兩組，例如 1.5 可選 1 或 2 枚。", help_html=price_legend_html(),)
+            render_filter_group(
+                "價格等級", list(range(1, 6)), "price_choices", coin_label,
+                help_text=f"半枚金幣符合相鄰兩組。1.5 枚（{DISPLAY_PRICE_RANGES[1.5]}）可選 1 枚或 2 枚。",
+                help_html=price_legend_html(),
+            )
         with occasions:
             render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice", help_text="可複選，需同時符合所選情境。",)
         with paces:
