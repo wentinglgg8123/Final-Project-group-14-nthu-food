@@ -149,12 +149,12 @@ def test_rich_catalog_optional_legacy_details_remain_visible():
 
 
 @pytest.mark.parametrize("level, expected_range", [
-    (1.5, "NT$0–200"),
+    (1.5, "NT$0–150"),
     (2.5, "NT$100–300"),
     (3.5, "NT$200–500"),
     (4.5, "NT$300以上"),
 ])
-def test_half_coin_price_shows_both_adjacent_tiers(level, expected_range):
+def test_half_coin_price_shows_configured_range(level, expected_range):
     restaurant = replace(load_default_catalog().restaurants[0], price_level=level)
     assert coin_label(level) == f"🪙 × {level}"
     assert price_label(restaurant) == f"🪙 × {level} · {expected_range}"

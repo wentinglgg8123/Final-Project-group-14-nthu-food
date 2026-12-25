@@ -589,7 +589,7 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
     page.get_by_role("button", name="幫我決定這一餐", exact=True).click()
     expect(page.locator(f"{RESULT} h2")).to_have_text("7-ELEVEN")
     expect(page.locator(RESULT).get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
-    expect(page.locator(RESULT)).to_contain_text("NT$0–200")
+    expect(page.locator(RESULT)).to_contain_text("NT$0–150")
 
 
 def test_half_coin_range_on_search_and_catalog_cards(page):
@@ -600,7 +600,7 @@ def test_half_coin_range_on_search_and_catalog_cards(page):
         for card in cards.all():
             price = card.locator(".card-price")
             expect(price.get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
-            expect(price).to_contain_text("NT$0–200")
+            expect(price).to_contain_text("NT$0–150")
 
 
 def test_all_catalog_pages_have_per_restaurant_comment_forms(page):
