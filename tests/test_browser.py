@@ -589,15 +589,15 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
     page.get_by_role("button", name="幫我決定這一餐", exact=True).click()
     expect(page.locator(f"{RESULT} h2")).to_have_text("7-ELEVEN")
     expect(page.locator(RESULT).get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
-    expect(page.locator(RESULT)).to_contain_text("NT$0–150")
+    expect(page.locator(RESULT)).to_contain_text("NT$100–150")
 
 
 def test_half_coin_range_on_search_and_catalog_cards(page):
     for name, level, amount in (
-        ("蔣好的味道", 1.5, "NT$0–150"),
-        ("重慶酸辣粉", 1.5, "NT$0–150"),
-        ("腰果花砧板原食料理", 2.5, "NT$0–250"),
-        ("石頭日式燒肉", 3.5, "NT$0–400"),
+        ("蔣好的味道", 1.5, "NT$100–150"),
+        ("重慶酸辣粉", 1.5, "NT$100–150"),
+        ("腰果花砧板原食料理", 2.5, "NT$200–250"),
+        ("石頭日式燒肉", 3.5, "NT$300–400"),
         ("清華湖漾餐廳", 4.5, "NT$400–500"),
     ):
         _query(page, name)

@@ -300,12 +300,12 @@ def test_each_filter_group_can_select_all_and_clear_without_affecting_other_grou
 def test_half_coin_range_in_price_menu_and_catalog(entry):
     page = AppTest.from_file(str(APP_PATH.with_name(entry)), default_timeout=20).run()
     assert not page.exception
-    assert any("1.5 枚（NT$0–150）" in caption.value for caption in page.caption)
+    assert any("1.5 枚（NT$100–150）" in caption.value for caption in page.caption)
     prices = page.dataframe[0].value.set_index("餐廳名稱")["價格"]
     for name in ("金元寶餃子大王", "阿宏師涼麵嘉義雞肉飯(新竹清大光復店)"):
-        assert prices[name] == "🪙 × 1.5 · NT$0–150"
-    assert prices["腰果花砧板原食料理"] == "🪙 × 2.5 · NT$0–250"
-    assert prices["石頭日式燒肉（新竹尊榮館）"] == "🪙 × 3.5 · NT$0–400"
+        assert prices[name] == "🪙 × 1.5 · NT$100–150"
+    assert prices["腰果花砧板原食料理"] == "🪙 × 2.5 · NT$200–250"
+    assert prices["石頭日式燒肉（新竹尊榮館）"] == "🪙 × 3.5 · NT$300–400"
     assert prices["清華湖漾餐廳"] == "🪙 × 4.5 · NT$400–500"
 
 

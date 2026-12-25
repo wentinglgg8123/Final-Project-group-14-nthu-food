@@ -149,9 +149,9 @@ def test_rich_catalog_optional_legacy_details_remain_visible():
 
 
 @pytest.mark.parametrize("level, expected_range", [
-    (1.5, "NT$0–150"),
-    (2.5, "NT$0–250"),
-    (3.5, "NT$0–400"),
+    (1.5, "NT$100–150"),
+    (2.5, "NT$200–250"),
+    (3.5, "NT$300–400"),
     (4.5, "NT$400–500"),
 ])
 def test_half_coin_price_shows_configured_range(level, expected_range):

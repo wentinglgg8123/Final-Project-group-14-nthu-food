@@ -19,9 +19,9 @@ PRICE_RANGES = {
 # Display ranges are independent of the integer buttons that match a half level.
 DISPLAY_PRICE_RANGES = {
     **PRICE_RANGES,
-    1.5: "NT$0–150",
-    2.5: "NT$0–250",
-    3.5: "NT$0–400",
+    1.5: "NT$100–150",
+    2.5: "NT$200–250",
+    3.5: "NT$300–400",
     4.5: "NT$400–500",
 }
 
