@@ -441,7 +441,8 @@ def test_bundled_workbook_retains_all_rows_codes_and_fields():
     with path.open("rb") as source:
         workbook = load_workbook(source, read_only=True, data_only=False)
         try:
-            result = parse_rows(list(workbook.active.iter_rows(values_only=True)))
+            source_rows = list(workbook.active.iter_rows(values_only=True))
+            result = parse_rows(source_rows)
         finally:
             workbook.close()
     restaurants = result.restaurants
@@ -457,7 +458,10 @@ def test_bundled_workbook_retains_all_rows_codes_and_fields():
     assert sum(restaurant.fast_serve for restaurant in restaurants) == 84
     assert sum(restaurant.slow_eat for restaurant in restaurants) == 37
     assert sum(bool(restaurant.opening_hours) for restaurant in restaurants) == 119
-    assert sum(bool(restaurant.special_opening_hours) for restaurant in restaurants) == 37
+    # 每週時段會隨校方公告增減，逐店核對原工作表的 K 欄，包含空白及順序。
+    k = source_rows[0].index("special available time")
+    expected = [(row[0], row[1], (row[k] or "").strip()) for row in source_rows[1:] if row[0]]
+    assert [(r.name, r.location, r.special_opening_hours) for r in restaurants] == expected
     assert not any(restaurant.is_closed for restaurant in restaurants)
     assert len(filter_restaurants(restaurants, Filters())) == 119
     assert result.warnings == []

@@ -3,12 +3,23 @@ name: Python checks
 on:
   push:
   pull_request:
+  schedule:
+    # UTC 22:15、02:15、08:15 對應臺灣每日 06:15、10:15、16:15
+    - cron: '15 2,8,22 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: '更新並提交 data/food.xlsx（未勾選只預覽）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   test:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,3 +36,162 @@ jobs:
         run: python tools/language_report.py
       - name: Compile application
         run: python -m compileall -q app.py food_picker
+
+  sync_food:
+    name: 比對清大餐廳及測試名單
+    if: >-
+      github.repository == 'wentinglgg8123/Final-Project-group-14-nthu-food' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'schedule' && vars.FOOD_SYNC_PAUSED != '1'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: nthu-food-check-main
+      cancel-in-progress: false
+    env:
+      APPLY: ${{ github.event_name == 'schedule' || inputs.apply == true }}
+    outputs:
+      digest: ${{ steps.candidate.outputs.digest }}
+      artifact: ${{ steps.candidate.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 安裝專案鎖定版本
+        run: python -m pip install --require-hashes -r requirements.txt
+      - name: 比對官網與本次執行取得的名單
+        shell: bash
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch -- data/food.xlsx >/dev/null
+          test -f data/food.xlsx
+          test ! -L data/food.xlsx
+          echo "以下為暫存副本結果。是否發布請看「僅提交餐廳名單」。" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$APPLY" == "true" ]]; then
+            python scripts/compare_nthu_restaurants.py --check-write
+            python scripts/compare_nthu_restaurants.py --apply
+          else
+            python scripts/compare_nthu_restaurants.py --dry-run
+          fi
+          sha256sum data/food.xlsx > "$RUNNER_TEMP/food-before-tests.sha256"
+      - name: 產生本輪決策紀錄，排除電話和聯絡資訊
+        shell: python
+        run: |
+          import csv
+          import os
+          from pathlib import Path
+
+          report, = Path("reports").glob("nthu_comparison_*.csv")
+          target = Path(os.environ["RUNNER_TEMP"]) / "nthu-comparison.csv"
+          fields = ["status", "name", "excel_location", "changed_fields", "validation_errors", "automatic_action"]
+          with report.open(encoding="utf-8-sig", newline="") as src, target.open("x", encoding="utf-8-sig", newline="") as dst:
+              writer = csv.DictWriter(dst, fieldnames=fields)
+              writer.writeheader()
+              for row in csv.DictReader(src):
+                  writer.writerow({field: row[field] for field in fields})
+      - name: 保留決策紀錄七天
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nthu-comparison-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nthu-comparison.csv
+          retention-days: 7
+          if-no-files-found: error
+      - name: 驗證網站及更新程式
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest -q -m "not browser"
+          sha256sum --check "$RUNNER_TEMP/food-before-tests.sha256"
+      - name: 確認變動僅限名單
+        id: candidate
+        if: success() && env.APPLY == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --cached --exit-code --quiet
+          paths="$(git diff --name-only HEAD --)"
+          if [[ -z "$paths" ]]; then
+            echo "名單未變更，本輪未提交。" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          test "$paths" = "data/food.xlsx"
+          test -s data/food.xlsx
+          test ! -L data/food.xlsx
+          echo "digest=$(sha256sum data/food.xlsx | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          echo "artifact=food-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+      - name: 傳遞已通過測試的名單
+        if: success() && steps.candidate.outputs.digest != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.candidate.outputs.artifact }}
+          path: data/food.xlsx
+          retention-days: 1
+          if-no-files-found: error
+
+  publish_food:
+    name: 僅提交餐廳名單
+    needs: sync_food
+    if: >-
+      needs.sync_food.result == 'success' && needs.sync_food.outputs.digest != '' &&
+      github.repository == 'wentinglgg8123/Final-Project-group-14-nthu-food' &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      ((github.event_name == 'schedule' && vars.FOOD_SYNC_PAUSED != '1') ||
+       (github.event_name == 'workflow_dispatch' && inputs.apply == true))
+    permissions:
+      contents: write
+    concurrency:
+      group: nthu-food-publish-main
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.sync_food.outputs.artifact }}
+          path: ${{ runner.temp }}/nthu-candidate
+      - name: 核對檔案與提交範圍
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.sync_food.outputs.digest }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/nthu-candidate/food.xlsx"
+          test -s "$file"
+          test ! -L "$file"
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          test "$(sha256sum "$file" | cut -d ' ' -f 1)" = "$EXPECTED"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git ls-files --error-unmatch -- data/food.xlsx >/dev/null
+          test ! -L data/food.xlsx
+          cp -- "$file" data/food.xlsx
+          git add -- data/food.xlsx
+          test "$(git diff --cached --name-only)" = 'data/food.xlsx'
+          test "$(git show :data/food.xlsx | sha256sum | cut -d ' ' -f 1)" = "$EXPECTED"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --only -m "data: 同步清大校內餐廳營業資訊" -- data/food.xlsx
+          test "$(git diff --name-only "$GITHUB_SHA" HEAD)" = 'data/food.xlsx'
+          test "$(git show HEAD:data/food.xlsx | sha256sum | cut -d ' ' -f 1)" = "$EXPECTED"
+      - name: 推送至原 main，若組員已更新則停止
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          auth='credential.helper=!gh auth git-credential'
+          tip="$(git -c "$auth" ls-remote --exit-code origin refs/heads/main | cut -f 1)"
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo "main 已變更，保留遠端最新資料，下一輪再比對。" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          git -c "$auth" push origin HEAD:refs/heads/main
+          echo "已提交 data/food.xlsx 至 main，版本 $(git rev-parse --short HEAD)。" >> "$GITHUB_STEP_SUMMARY"
