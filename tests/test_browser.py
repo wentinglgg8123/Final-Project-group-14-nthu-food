@@ -565,12 +565,11 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
         expect(selected).to_have_count(0)
         menu.click()
         _expect_count(page, 119)
-    page.get_by_text("更多選項", exact=True).click()
+    menu = _filter_menu(page, "價格等級")
+    menu.click()
     legend = page.get_by_role("list", name="金幣價格範圍說明", exact=True)
     for price_range in ("NT$0–100", "NT$100–200", "NT$200–300", "NT$300–500", "NT$500以上"):
         expect(legend).to_contain_text(price_range)
-    menu = _filter_menu(page, "價格等級")
-    menu.click()
     price_buttons = page.get_by_role("toolbar", name="價格等級", exact=True)
     expect(price_buttons.get_by_role("button")).to_have_count(5)
     expect(price_buttons).not_to_contain_text("1.5")
@@ -590,6 +589,18 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
     page.get_by_role("button", name="幫我決定這一餐", exact=True).click()
     expect(page.locator(f"{RESULT} h2")).to_have_text("7-ELEVEN")
     expect(page.locator(RESULT).get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
+    expect(page.locator(RESULT)).to_contain_text("NT$0–200")
+
+
+def test_half_coin_range_on_search_and_catalog_cards(page):
+    for name in ("蔣好的味道", "重慶酸辣粉"):
+        _query(page, name)
+        cards = page.locator(".food-card").filter(has_text=name)
+        expect(cards).to_have_count(2)
+        for card in cards.all():
+            price = card.locator(".card-price")
+            expect(price.get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
+            expect(price).to_contain_text("NT$0–200")
 
 
 def test_all_catalog_pages_have_per_restaurant_comment_forms(page):

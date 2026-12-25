@@ -148,16 +148,22 @@ def test_rich_catalog_optional_legacy_details_remain_visible():
     assert parse_qs(urlsplit(row["Google 地圖"]).query)["query"] == [f"{restaurant.name} 測試地址"]
 
 
-def test_source_half_coin_price_is_drawn_without_an_invented_currency_range():
-    restaurant = next(r for r in load_default_catalog().restaurants if r.name == "7-ELEVEN")
-    assert restaurant.price_level == 1.5
-    assert coin_label(1.5) == price_label(restaurant) == "🪙 × 1.5"
+@pytest.mark.parametrize("level, expected_range", [
+    (1.5, "NT$0–200"),
+    (2.5, "NT$100–300"),
+    (3.5, "NT$200–500"),
+    (4.5, "NT$300以上"),
+])
+def test_half_coin_price_shows_both_adjacent_tiers(level, expected_range):
+    restaurant = replace(load_default_catalog().restaurants[0], price_level=level)
+    assert coin_label(level) == f"🪙 × {level}"
+    assert price_label(restaurant) == f"🪙 × {level} · {expected_range}"
     markup = price_html(restaurant)
-    assert 'aria-label="1.5 枚金幣"' in markup
-    assert markup.count('🪙') == 2 and 'class="price-half-coin"' in markup
-    assert "NT$" not in markup and "未定義" not in markup
+    assert f'aria-label="{level} 枚金幣"' in markup
+    assert markup.count('🪙') == int(level) + 1 and 'class="price-half-coin"' in markup
+    assert markup.endswith(f"</span> · {expected_range}")
     assert markup in restaurant_card(restaurant)
-    assert table_rows([restaurant])[0]["價格"] == "🪙 × 1.5"
+    assert table_rows([restaurant])[0]["價格"] == price_label(restaurant)
 
 
 def test_source_hours_and_special_hours_are_visible_and_escaped():

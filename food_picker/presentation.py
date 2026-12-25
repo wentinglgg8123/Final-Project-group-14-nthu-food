@@ -8,13 +8,17 @@ from .catalog import location_label
 from .models import Restaurant
 from .distance import UserLocation, straight_line_meters
 
-PRICE_RANGES = {
-    1: "NT$0–100",
-    2: "NT$100–200",
-    3: "NT$200–300",
-    4: "NT$300–500",
-    5: "NT$500以上",
-}
+_PRICE_BOUNDS = (0, 100, 200, 300, 500, None)
+
+
+def _price_range(level: float) -> str:
+    """Half levels cover both adjacent filter tiers, including the open-ended top tier."""
+    low = _PRICE_BOUNDS[math.floor(level) - 1]
+    high = _PRICE_BOUNDS[math.ceil(level)]
+    return f"NT${low}–{high}" if high is not None else f"NT${low}以上"
+
+
+PRICE_RANGES = {level: _price_range(level) for level in range(1, 6)}
 
 GENRE_ICONS = {
     "Steak": "🥩", "SouthEastAsian": "🍛", "Ramen": "🍜", "Noodles": "🍜",
@@ -55,21 +59,24 @@ def coin_label(level: float | None) -> str:
 
 
 def price_label(restaurant: Restaurant) -> str:
-    if restaurant.price_level in PRICE_RANGES:
-        return f"{coin_label(restaurant.price_level)} · {PRICE_RANGES[restaurant.price_level]}"
-    if restaurant.price_level is not None and coin_label(restaurant.price_level) != "價格未提供":
-        return coin_label(restaurant.price_level)
+    level = restaurant.price_level
+    coins = coin_label(level)
+    if level is not None and coins != "價格未提供":
+        return f"{coins} · {_price_range(level)}"
     return f"NT$ {number_label(restaurant.price)}" if restaurant.price is not None else "價格未提供"
 
 
 def price_html(restaurant: Restaurant) -> str:
-    """Draw fractional source levels as actual half coins without inventing a budget."""
+    """Keep the price range outside the half-coin image so it remains readable."""
     level = restaurant.price_level
     if level is None or coin_label(level) == "價格未提供" or float(level).is_integer():
         return escape(price_label(restaurant))
     coins = '<span aria-hidden="true">🪙</span>' * math.floor(level)
     coins += '<span class="price-half-coin" aria-hidden="true"><span>🪙</span></span>'
-    return f'<span class="price-coins" role="img" aria-label="{number_label(level)} 枚金幣">{coins}</span>'
+    return (
+        f'<span class="price-coins" role="img" aria-label="{number_label(level)} 枚金幣">{coins}</span>'
+        f' · {_price_range(level)}'
+    )
 
 
 def hours_html(restaurant: Restaurant) -> str:
