@@ -304,6 +304,9 @@ def test_half_coin_range_in_price_menu_and_catalog(entry):
     prices = page.dataframe[0].value.set_index("餐廳名稱")["價格"]
     for name in ("金元寶餃子大王", "阿宏師涼麵嘉義雞肉飯(新竹清大光復店)"):
         assert prices[name] == "🪙 × 1.5 · NT$0–150"
+    assert prices["腰果花砧板原食料理"] == "🪙 × 2.5 · NT$0–250"
+    assert prices["石頭日式燒肉（新竹尊榮館）"] == "🪙 × 3.5 · NT$0–400"
+    assert prices["清華湖漾餐廳"] == "🪙 × 4.5 · NT$400–500"
 
 
 def test_coin_prices_have_the_range_legend_and_readable_table_values(app):

@@ -20,9 +20,9 @@ PRICE_RANGES = {
 DISPLAY_PRICE_RANGES = {
     **PRICE_RANGES,
     1.5: "NT$0–150",
-    2.5: "NT$100–300",
-    3.5: "NT$200–500",
-    4.5: "NT$300以上",
+    2.5: "NT$0–250",
+    3.5: "NT$0–400",
+    4.5: "NT$400–500",
 }
 
 GENRE_ICONS = {

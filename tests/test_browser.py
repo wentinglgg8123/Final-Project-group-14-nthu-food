@@ -593,14 +593,20 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
 
 
 def test_half_coin_range_on_search_and_catalog_cards(page):
-    for name in ("蔣好的味道", "重慶酸辣粉"):
+    for name, level, amount in (
+        ("蔣好的味道", 1.5, "NT$0–150"),
+        ("重慶酸辣粉", 1.5, "NT$0–150"),
+        ("腰果花砧板原食料理", 2.5, "NT$0–250"),
+        ("石頭日式燒肉", 3.5, "NT$0–400"),
+        ("清華湖漾餐廳", 4.5, "NT$400–500"),
+    ):
         _query(page, name)
         cards = page.locator(".food-card").filter(has_text=name)
         expect(cards).to_have_count(2)
         for card in cards.all():
             price = card.locator(".card-price")
-            expect(price.get_by_role("img", name="1.5 枚金幣", exact=True)).to_be_visible()
-            expect(price).to_contain_text("NT$0–150")
+            expect(price.get_by_role("img", name=f"{level} 枚金幣", exact=True)).to_be_visible()
+            expect(price).to_contain_text(amount)
 
 
 def test_all_catalog_pages_have_per_restaurant_comment_forms(page):
