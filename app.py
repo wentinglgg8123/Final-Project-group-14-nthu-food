@@ -296,7 +296,7 @@ def render_source(state: PickerSession) -> None:
                 st.warning(warning)
 
 
-def render_filter_group(label: str, options: list, key: str, format_func=str) -> None:
+def render_filter_group(label: str, options: list, key: str, format_func=str, help_text: str | None = None, help_html: str | None = None,) -> None:
     count = len(st.session_state.get(key, []))
     title = f"{label} · {count} 項" if count else label
     with st.popover(title, width="stretch", key=f"group_{key}", disabled=not options):
@@ -308,6 +308,10 @@ def render_filter_group(label: str, options: list, key: str, format_func=str) ->
                       args=(key, []), type="tertiary")
         st.pills(label, options, selection_mode="multi", format_func=format_func,
                  key=key, width="stretch", wrap=True, label_visibility="collapsed")
+        if help_html:
+            st.html(help_html)
+        if help_text:
+            st.caption(help_text)
 
 
 def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
@@ -328,15 +332,13 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
             render_radius_menu(state.user_location)
         prices, occasions, paces = st.columns(3, gap="small")
         with prices:
-            render_filter_group("價格等級", list(range(1, 6)), "price_choices", coin_label)
+            render_filter_group("價格等級", list(range(1, 6)), "price_choices", coin_label, help_text="半枚級距符合相鄰兩組，例如 1.5 可選 1 或 2 枚。", help_html=price_legend_html(),)
         with occasions:
-            render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice")
+            render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice", help_text="可複選，需同時符合所選情境。",)
         with paces:
-            render_filter_group("用餐節奏", ["快速上菜", "慢慢享用"], "pace_choice")
+            render_filter_group( "用餐節奏", ["快速上菜", "慢慢享用"], "pace_choice", help_text="可複選，需同時符合所選節奏。",)
     render_favorite_draw_filter()
     with st.expander("更多選項"):
-        st.html(price_legend_html())
-        st.caption("半枚級距符合相鄰兩組，例如 1.5 可選 1 或 2 枚。用餐情境、節奏需同時符合各自選取的項目。")
         render_filter_group("排除料理種類", cuisine_options, "excluded_category_choices")
         st.caption("選取後，含有這些料理標籤的餐廳都會被排除。")
         st.checkbox("包含已註記歇業店家", key="include_closed", help="僅供瀏覽與查詢；歇業店家不參與推薦。")
