@@ -685,7 +685,7 @@ def main() -> None:
         snowman_message.text(snowman_pick(candidates, favorite_draw_ids()))
     with st.container(border=True, key="pick_panel"):
         render_recommendation(state, filters, candidates, access)
-    render_favorites()
+    render_favorites(state.restaurants)
     render_catalog(state, candidates, access)
     render_footer(state)
     if filters.open_now_only:

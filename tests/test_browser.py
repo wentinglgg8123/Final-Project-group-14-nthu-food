@@ -911,11 +911,14 @@ def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
     pick = page.locator(".st-key-pick_meal button")
     expect(switch).not_to_be_checked()
     switch.check()
-    page.get_by_role("switch", name="加權推薦", exact=True).uncheck()
+    _wait_idle(page)
+    # Streamlit hides the native input behind its clickable switch label.
+    page.locator(".st-key-weighted_recommendation_mode").get_by_text("加權推薦", exact=True).click()
+    expect(page.get_by_role("switch", name="加權推薦", exact=True)).not_to_be_checked()
     _wait_idle(page)
     _expect_count(page, 119, available=0)
     expect(pick).to_be_disabled()
-    expect(page.get_by_text("目前沒有符合條件的已收藏餐廳。", exact=True)).to_be_visible()
+    expect(page.get_by_text("目前沒有符合條件的已收藏餐廳。可以先收藏店家，或調整篩選條件。", exact=True)).to_be_visible()
 
     catalog = page.locator(".st-key-catalog_grid")
     names = ("包子商行", "麥當勞")

@@ -54,8 +54,7 @@ function updateFavorite(item, saved, status) {
   window.dispatchEvent(new CustomEvent(changeEvent, { detail: item.id }));
 }
 
-function renderList(content, status) {
-  const favorites = readFavorites();
+function renderList(content, favorites, onRemove) {
   if (favorites.length === 0) {
     const prompt = document.createElement("p");
     prompt.className = "favorite-empty";
@@ -89,7 +88,7 @@ function renderList(content, status) {
     remove.setAttribute("aria-label", `取消收藏 ${item.name}`);
     remove.title = "取消收藏";
     remove.textContent = "★";
-    remove.onclick = () => updateFavorite(item, false, status);
+    remove.onclick = () => onRemove(item);
     row.append(details, remove);
     list.append(row);
   }
@@ -117,7 +116,7 @@ function renderDrawFilter(content, ids, setStateValue) {
   return sync;
 }
 
-export default function ({ parentElement, data, setStateValue }) {
+export default function ({ parentElement, data, setStateValue, setTriggerValue }) {
   const root = parentElement.querySelector(".restaurant-favorites");
   const content = document.createElement("div");
   const status = document.createElement("p");
@@ -126,23 +125,42 @@ export default function ({ parentElement, data, setStateValue }) {
   root.replaceChildren(content, status);
 
   const item = data?.restaurant;
+  // Signed-in components are server-controlled. Never mirror their data in guest storage.
+  if (Array.isArray(data?.items)) {
+    renderList(content, data.items, entry => setTriggerValue("action", {remove: entry.id}));
+    const guests = readFavorites();
+    if (guests.length) {
+      const merge = document.createElement("button");
+      merge.type = "button";
+      merge.className = "favorite-toggle";
+      merge.textContent = "匯入訪客收藏";
+      merge.onclick = () => setTriggerValue("action", {import: guests.map(entry => entry.id)});
+      status.textContent = "只加入此瀏覽器中符合目前餐廳名單的收藏，原本的訪客清單會保留。";
+      root.append(merge);
+    }
+    return;
+  }
   let refresh;
   if (item) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "favorite-toggle";
     button.setAttribute("aria-label", `收藏 ${item.name}`);
-    button.onclick = () => updateFavorite(item, !isFavorite(item.id), status);
+    const account = typeof data.saved === "boolean";
+    button.onclick = () => {
+      if (account) setTriggerValue("action", data.saved ? "remove" : "add");
+      else updateFavorite(item, !isFavorite(item.id), status);
+    };
     content.append(button);
     refresh = () => {
-      const saved = isFavorite(item.id);
+      const saved = account ? data.saved : isFavorite(item.id);
       button.setAttribute("aria-pressed", String(saved));
       button.textContent = saved ? "★ 已收藏" : "☆ 收藏";
     };
   } else if (data?.drawFilter) {
     refresh = renderDrawFilter(content, data.ids, setStateValue);
   } else {
-    refresh = () => renderList(content, status);
+    refresh = () => renderList(content, readFavorites(), entry => updateFavorite(entry, false, status));
   }
 
   const onChange = (event) => {
@@ -154,6 +172,7 @@ export default function ({ parentElement, data, setStateValue }) {
     }
   };
   refresh();
+  if (typeof data?.saved === "boolean") return;
   window.addEventListener(changeEvent, onChange);
   window.addEventListener("storage", onStorage);
   return () => {

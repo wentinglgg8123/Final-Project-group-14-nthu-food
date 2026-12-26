@@ -6,6 +6,7 @@ from http.client import HTTPException
 import json
 import math
 import os
+import re
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -40,6 +41,7 @@ _CONFIG_ERROR = "帳戶服務設定不完整或格式有誤，請聯絡網站管
 _REMOTE_ERROR = "帳戶服務暫時無法使用，請稍後再試。"
 _MAX_RESPONSE_BYTES = 512_000
 _MIN_PASSWORD_LENGTH = 8
+_RESTAURANT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -223,6 +225,8 @@ class SupabaseAuthClient:
                 response_payload = {}
             if path.startswith("/auth/"):
                 raise AuthError(_auth_error(error.code, response_payload)) from None
+            if error.code == 404 and path.startswith("/rest/v1/user_favorites"):
+                raise AuthError("我的最愛尚未啟用，請管理員執行 sql/user_favorites.sql。") from None
             if error.code == 404 and path.startswith("/rest/v1/user_profiles"):
                 raise AuthError(
                     "個人資料資料表尚未建立，請管理員執行 sql/user_profiles.sql。"
@@ -292,6 +296,61 @@ class SupabaseAuthClient:
 
     def logout(self, session: AuthSession) -> None:
         self._request("POST", "/auth/v1/logout", access_token=session.access_token)
+
+    def load_favorites(self, session: AuthSession) -> dict[str, dict[str, str]]:
+        """Read newest first. A page stays below the bounded HTTP response size."""
+        favorites = {}
+        page_size = 100
+        offset = 0
+        while True:
+            rows = self._request(
+                "GET",
+                f"/rest/v1/user_favorites?user_id=eq.{session.user_id}"
+                "&select=user_id,restaurant_id,name,location&order=created_at.desc,restaurant_id"
+                f"&limit={page_size}&offset={offset}",
+                access_token=session.access_token,
+            )
+            if not isinstance(rows, list) or len(rows) > page_size:
+                raise AuthError(_REMOTE_ERROR)
+            for row in rows:
+                if not isinstance(row, dict) or row.get("user_id") != session.user_id:
+                    raise AuthError(_REMOTE_ERROR)
+                rid, name, location = row.get("restaurant_id"), row.get("name"), row.get("location")
+                if not (
+                    isinstance(rid, str) and _RESTAURANT_ID.fullmatch(rid)
+                    and isinstance(name, str) and 1 <= len(name) <= 200
+                    and isinstance(location, str) and len(location) <= 200
+                ):
+                    raise AuthError(_REMOTE_ERROR)
+                favorites[rid] = {"id": rid, "name": name, "location": location}
+            if len(rows) < page_size:
+                return favorites
+            offset += len(rows)
+
+    def add_favorites(self, session: AuthSession, items: list[dict[str, str]]) -> None:
+        if not items:
+            return
+        self._request(
+            "POST",
+            "/rest/v1/user_favorites?on_conflict=user_id,restaurant_id",
+            [
+                {"user_id": session.user_id, "restaurant_id": item["id"],
+                 "name": item["name"], "location": item["location"]}
+                for item in items
+            ],
+            access_token=session.access_token,
+            prefer="resolution=ignore-duplicates,return=minimal",
+        )
+
+    def remove_favorite(self, session: AuthSession, restaurant_id: str) -> None:
+        if not _RESTAURANT_ID.fullmatch(restaurant_id):
+            raise AuthError("餐廳識別碼無效。")
+        self._request(
+            "DELETE",
+            f"/rest/v1/user_favorites?user_id=eq.{session.user_id}&restaurant_id=eq.{restaurant_id}",
+            access_token=session.access_token,
+            prefer="return=minimal",
+        )
 
     def load_profile(self, session: AuthSession) -> UserProfile:
         payload = self._request(

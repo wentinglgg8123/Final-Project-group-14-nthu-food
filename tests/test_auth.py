@@ -245,6 +245,10 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
             assert (email, password) == ("visitor@example.com", "a-secure-password")
             return session
 
+        def load_favorites(self, current):
+            assert current.user_id == USER_ID
+            return {"restaurant-test": {"id": "restaurant-test", "name": "測試餐廳", "location": "小吃部"}}
+
         def load_profile(self, current):
             assert current.user_id == USER_ID
             return self.profile
@@ -273,6 +277,8 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert page.pills(key="occasion_choice").value == ["一個人吃"]
     assert page.pills(key="pace_choice").value == ["快速上菜"]
     assert "account_login_password" not in page.session_state
+    assert "restaurant-test" in page.session_state["account_favorites"]
+    assert any("測試餐廳" in element.value for element in page.text)
 
     page.pills(key="category_choices").set_value([])
     page.run()
@@ -325,5 +331,6 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert not page.exception
     assert account.logged_out
     assert "auth_session" not in page.session_state
+    assert "account_favorites" not in page.session_state
     assert page.pills(key="location_choices").value == []
     assert page.pills(key="category_choices").value == []

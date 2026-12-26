@@ -28,9 +28,57 @@ def _client() -> SupabaseAuthClient | None:
     return configured_auth_client(config)
 
 
+def require_client() -> SupabaseAuthClient:
+    client = _client()
+    if client is None:
+        raise AuthError("帳戶服務尚未設定。")
+    return client
+
+
+def reload_favorites() -> None:
+    st.session_state.pop("account_favorites", None)
+    st.session_state.pop("favorites_error", None)
+
+
+def _prepare_favorites(client: SupabaseAuthClient | None, session: AuthSession | None) -> None:
+    """Refresh after login or a change. Never carry a guest filter into an account."""
+    owner = session.user_id if session else None
+    if owner != st.session_state.get("favorites_owner"):
+        reload_favorites()
+        st.session_state["favorites_owner"] = owner
+        st.session_state.pop("account_favorites_only", None)
+        st.session_state.pop("favorite_draw_filter", None)
+    if not session or "account_favorites" in st.session_state or "favorites_error" in st.session_state:
+        return
+    try:
+        if client is None:
+            raise AuthError("帳戶服務尚未設定。")
+        st.session_state["account_favorites"] = client.load_favorites(session)
+    except AuthError as error:
+        st.session_state["favorites_error"] = str(error)
+        st.session_state.pop("account_favorites_only", None)
+
+
+def _favorite_summary() -> None:
+    if error := st.session_state.get("favorites_error"):
+        st.warning(error)
+        return
+    items = st.session_state.get("account_favorites", {})
+    with st.expander(f"我的最愛 · {len(items)} 間"):
+        if items:
+            st.text("\n".join(f"★ {item['name']}　{item['location']}" for item in items.values()))
+        else:
+            st.caption("在餐廳卡片按「☆ 收藏」就能加入我的最愛。")
+        st.caption("可在主頁「我的最愛」移除餐廳、匯入訪客收藏，或重新載入其他裝置的變更。")
+
+
 def _clear_session() -> None:
     for key in (
         "auth_session",
+        "favorites_owner",
+        "account_favorites",
+        "favorites_error",
+        "account_favorites_only",
         "user_profile",
         "profile_user_id",
         "profile_form_user_id",
@@ -98,6 +146,7 @@ def _set_account_session(
     session: AuthSession,
     restaurants: Sequence[Restaurant],
 ) -> None:
+    st.session_state["account_changed"] = True
     st.session_state["auth_session"] = session
     st.session_state.pop("user_profile", None)
     st.session_state.pop("profile_user_id", None)
@@ -221,6 +270,7 @@ def _submit_logout(client: SupabaseAuthClient, session: AuthSession) -> None:
         _clear_session()
         st.session_state["auth_notice"] = "已登出帳戶。"
     st.session_state["account_dialog_open"] = False
+    st.session_state["account_changed"] = True
 
 
 def _registration_form(
@@ -388,6 +438,9 @@ def account_dialog(
         </script>""",
         unsafe_allow_javascript=True,
     )
+    # Dialog submissions rerun only the fragment. Refresh all cards on identity changes.
+    if st.session_state.pop("account_changed", False):
+        st.rerun()
     if client is None:
         st.error("帳戶功能尚未設定，請網站管理員設定 Supabase 專案網址及 anon key。")
         return
@@ -402,6 +455,7 @@ def account_dialog(
             _registration_form(client, restaurants)
         return
 
+    _favorite_summary()
     st.subheader("個人資料與偏好")
     try:
         profile = _load_profile(client, session)
@@ -441,6 +495,7 @@ def render_account_controls() -> SupabaseAuthClient | None:
         else:
             st.session_state["auth_session"] = session
 
+    _prepare_favorites(client, session if isinstance(session, AuthSession) else None)
     profile = st.session_state.get("user_profile")
     label = (
         profile.display_name
