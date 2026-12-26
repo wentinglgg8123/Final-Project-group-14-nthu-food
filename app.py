@@ -40,11 +40,12 @@ from food_picker.wheel_controls import render_wheel, render_wheel_entries
 
 ROOT = Path(__file__).parent
 MIME_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+BUDGET_UNSPECIFIED = "不指定"
 FILTER_DEFAULTS = {
     "location_choices": [], "category_choices": [], "excluded_category_choices": [], "price_choices": [],
     "occasion_choice": [], "pace_choice": [], "query_choice": "", "include_closed": False,
     "max_price_choice": None, "radius_choice": "不限距離", "custom_radius": None, "open_now_only": False,
-    "recommendation_budget_enabled": False, "recommendation_budget_level": 3,
+    "recommendation_budget_level": BUDGET_UNSPECIFIED,
     "recommendation_distance_weight": 3,
     "recommendation_price_weight": 3, "weighted_recommendation_mode": True,
 }
@@ -406,31 +407,29 @@ def refresh_open_restaurants(filters: Filters, displayed_ids: tuple[str, ...]) -
 
 
 def read_recommendation_preferences() -> RecommendationPreferences:
+    budget_target = st.session_state.get("recommendation_budget_level", BUDGET_UNSPECIFIED)
     return RecommendationPreferences(
-        budget_level=(
-            st.session_state.get("recommendation_budget_level", 3)
-            if st.session_state.get("recommendation_budget_enabled", False)
-            else None
-        ),
+        budget_level=None if budget_target == BUDGET_UNSPECIFIED else float(budget_target),
         distance_weight=st.session_state.get("recommendation_distance_weight", 3),
         price_weight=st.session_state.get("recommendation_price_weight", 3),
     )
 
 
 def render_recommendation_preferences() -> RecommendationPreferences:
+    if "recommendation_budget_enabled" in st.session_state:
+        if not st.session_state.pop("recommendation_budget_enabled"):
+            st.session_state["recommendation_budget_level"] = BUDGET_UNSPECIFIED
     with st.expander("調整推薦偏好"):
-        budget_enabled = st.checkbox(
-            "依預算偏好推薦",
-            key="recommendation_budget_enabled",
-            help="未勾選時不依價格排序；勾選後才使用預算目標計分。",
+        st.select_slider(
+            "預算目標",
+            options=[BUDGET_UNSPECIFIED, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5],
+            value=BUDGET_UNSPECIFIED,
+            format_func=lambda value: (
+                value if value == BUDGET_UNSPECIFIED else coin_label(value)
+            ),
+            key="recommendation_budget_level",
+            help="選「不指定」時不依價格排序；選擇目標級距後才納入價格符合度。",
         )
-        if budget_enabled:
-            st.select_slider(
-                "預算目標", options=[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5], value=3,
-                format_func=coin_label, key="recommendation_budget_level",
-            )
-        else:
-            st.caption("尚未指定預算；未定位時，所有餐廳的符合度相同。")
         st.slider(
             "距離重要程度", min_value=0, max_value=5, value=3,
             key="recommendation_distance_weight",
@@ -439,11 +438,10 @@ def render_recommendation_preferences() -> RecommendationPreferences:
         st.slider(
             "價格符合度重要程度", min_value=0, max_value=5, value=3,
             key="recommendation_price_weight",
-            disabled=not budget_enabled,
-            help="只在勾選預算偏好時生效；0 代表不納入預算，未提供價位不扣分。",
+            help="選擇預算目標後才生效；0 代表不納入預算，未提供價位不扣分。",
         )
         st.caption(
-            "距離只有在已定位且店家有座標時才計分；價格只有勾選預算偏好且店家有價位時才計分。"
+            "距離只有在已定位且店家有座標時才計分；價格只有指定預算且店家有價位時才計分。"
             "沒有可用偏好時所有候選同分；權重可設為 0–5，分數不是店家評價。"
         )
     return read_recommendation_preferences()
