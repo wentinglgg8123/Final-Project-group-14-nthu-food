@@ -285,15 +285,30 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     page.button(key="account_profile_clear_preferences").click().run()
     assert not page.exception
     assert page.multiselect(key="profile_categories").value == []
+    page.pills(key="category_choices").set_value([])
+    page.run()
     page.button(key="account_profile_restore").click().run()
     assert not page.exception
     assert page.multiselect(key="profile_categories").value == ["速食"]
+    assert page.pills(key="category_choices").value == ["速食"]
 
     page.multiselect(key="profile_categories").set_value(["便當"])
     page.button(key="account_profile_submit").click().run()
     assert not page.exception
     assert account.profile.preferences["categories"] == ["便當"]
     assert page.pills(key="category_choices").value == ["便當"]
+
+    page.session_state["account_dialog_open"] = False
+    page.run()
+    assert "profile_categories" not in page.session_state
+    page.button(key="open_account").click().run()
+    assert not page.exception
+    assert page.text_input(key="profile_display_name").value == "餐友"
+    assert page.multiselect(key="profile_locations").value == ["小吃部"]
+    assert page.multiselect(key="profile_categories").value == ["便當"]
+    assert page.multiselect(key="profile_price_levels").value == [2]
+    assert page.multiselect(key="profile_occasions").value == ["一個人吃"]
+    assert page.multiselect(key="profile_paces").value == ["快速上菜"]
 
     page.button(key="account_logout").click().run()
     assert not page.exception

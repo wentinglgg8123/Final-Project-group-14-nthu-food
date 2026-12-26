@@ -10,6 +10,16 @@ from .models import Restaurant
 from .preferences import OCCASIONS, PACES
 
 
+_PROFILE_FORM_KEYS = (
+    "profile_display_name",
+    "profile_locations",
+    "profile_categories",
+    "profile_price_levels",
+    "profile_occasions",
+    "profile_paces",
+)
+
+
 def _client() -> SupabaseAuthClient | None:
     try:
         config = st.secrets.get("supabase", {})
@@ -108,6 +118,12 @@ def _set_profile_form(profile: UserProfile, restaurants: Sequence[Restaurant]) -
     st.session_state["profile_price_levels"] = list(profile.preferences["price_levels"])
     st.session_state["profile_occasions"] = list(profile.preferences["occasions"])
     st.session_state["profile_paces"] = list(profile.preferences["paces"])
+
+
+def _restore_saved_profile(profile: UserProfile, restaurants: Sequence[Restaurant]) -> None:
+    _set_profile_form(profile, restaurants)
+    _apply_preferences(profile.preferences, restaurants)
+    st.session_state["profile_notice"] = "已還原並套用上次儲存的偏好。"
 
 
 def _clear_profile_preferences() -> None:
@@ -237,7 +253,10 @@ def _profile_form(
     profile: UserProfile,
     restaurants: Sequence[Restaurant],
 ) -> None:
-    if st.session_state.get("profile_form_user_id") != session.user_id:
+    if (
+        st.session_state.get("profile_form_user_id") != session.user_id
+        or any(key not in st.session_state for key in _PROFILE_FORM_KEYS)
+    ):
         _set_profile_form(profile, restaurants)
 
     locations, categories = _available_preferences(restaurants)
@@ -246,7 +265,10 @@ def _profile_form(
         st.markdown("**個人資料**")
         st.text_input("顯示名稱", max_chars=40, key="profile_display_name")
         st.markdown("**推薦偏好**")
-        st.caption("選擇的偏好會在登入後套用到餐廳篩選；空白代表不限制該項目。")
+        st.caption(
+            "已儲存偏好會在登入或儲存後套用到篩選；關閉再開會自動載入。"
+            "空白代表不限制該項目。"
+        )
         st.multiselect(
             "偏好地點",
             locations,
@@ -271,10 +293,10 @@ def _profile_form(
     restore_col, clear_col = st.columns(2)
     with restore_col:
         st.button(
-            "還原已儲存資料",
+            "還原並套用已儲存資料",
             key="account_profile_restore",
             width="stretch",
-            on_click=_set_profile_form,
+            on_click=_restore_saved_profile,
             args=(profile, restaurants),
         )
     with clear_col:
@@ -296,7 +318,10 @@ def _profile_form(
     )
     if notice := st.session_state.pop("profile_notice", None):
         st.success(notice)
-    st.caption("還原或清空只會更新表單；按「儲存個人資料與偏好」後才會寫入帳戶。")
+    st.caption(
+        "關閉再開會自動載入上次儲存內容；還原會套用到篩選，清空只改表單。"
+        "儲存後也會同步更新篩選。"
+    )
     if submitted:
         preferences = {
             "locations": st.session_state["profile_locations"],
