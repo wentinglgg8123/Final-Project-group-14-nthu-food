@@ -298,6 +298,12 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert account.profile.preferences["categories"] == ["便當"]
     assert page.pills(key="category_choices").value == ["便當"]
 
+    page.pills(key="location_choices").set_value([])
+    page.pills(key="category_choices").set_value([])
+    page.pills(key="price_choices").set_value([])
+    page.pills(key="occasion_choice").set_value([])
+    page.pills(key="pace_choice").set_value([])
+    page.run()
     page.session_state["account_dialog_open"] = False
     page.run()
     assert "profile_categories" not in page.session_state
@@ -309,6 +315,11 @@ def test_login_applies_saved_preferences_and_logout_clears_account_filters(monke
     assert page.multiselect(key="profile_price_levels").value == [2]
     assert page.multiselect(key="profile_occasions").value == ["一個人吃"]
     assert page.multiselect(key="profile_paces").value == ["快速上菜"]
+    assert page.pills(key="location_choices").value == ["小吃部"]
+    assert page.pills(key="category_choices").value == ["便當"]
+    assert page.pills(key="price_choices").value == [2]
+    assert page.pills(key="occasion_choice").value == ["一個人吃"]
+    assert page.pills(key="pace_choice").value == ["快速上菜"]
 
     page.button(key="account_logout").click().run()
     assert not page.exception

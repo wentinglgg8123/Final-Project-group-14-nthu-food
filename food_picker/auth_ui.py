@@ -43,6 +43,7 @@ def _clear_session() -> None:
         "account_login_email",
         "account_register_name",
         "account_register_email",
+        "apply_profile_on_account_open",
     ):
         st.session_state.pop(key, None)
     for key in (
@@ -319,8 +320,8 @@ def _profile_form(
     if notice := st.session_state.pop("profile_notice", None):
         st.success(notice)
     st.caption(
-        "關閉再開會自動載入上次儲存內容；還原會套用到篩選，清空只改表單。"
-        "儲存後也會同步更新篩選。"
+        "每次打開帳戶會自動載入並套用已儲存偏好，取代目前篩選；儲存後也會同步更新。"
+        "清空只改表單，不會寫入帳戶。"
     )
     if submitted:
         preferences = {
@@ -346,6 +347,7 @@ def _profile_form(
 
 def close_account_dialog() -> None:
     st.session_state["account_dialog_open"] = False
+    st.session_state.pop("apply_profile_on_account_open", None)
 
 
 @st.dialog("我的帳戶", width="medium", on_dismiss=close_account_dialog)
@@ -373,6 +375,8 @@ def account_dialog(
     except AuthError as error:
         st.error(str(error))
     else:
+        if st.session_state.pop("apply_profile_on_account_open", False):
+            _apply_preferences(profile.preferences, restaurants)
         _profile_form(client, session, profile, restaurants)
     st.button(
         "登出",
@@ -415,6 +419,7 @@ def render_account_controls() -> SupabaseAuthClient | None:
     button_label = f"帳戶：{label}" if label else "登入 / 註冊"
     if st.button(button_label, key="open_account", icon=":material/person:"):
         st.session_state["account_dialog_open"] = True
+        st.session_state["apply_profile_on_account_open"] = True
     if notice := st.session_state.pop("auth_notice", None):
         _show_notice(notice)
     if error := st.session_state.get("auth_configuration_error"):
