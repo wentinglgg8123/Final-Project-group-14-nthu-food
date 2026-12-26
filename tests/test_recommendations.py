@@ -40,6 +40,30 @@ def test_user_weights_change_the_ranking_and_reasons_explain_each_score():
     assert any("目標 3 級" in reason for reason in price_first[0].reasons)
 
 
+def test_unspecified_preferences_give_every_restaurant_the_same_score():
+    restaurants = [
+        restaurant("便宜店", price_level=1),
+        restaurant("昂貴店", price_level=5),
+    ]
+
+    ranked = rank_restaurants(restaurants, RecommendationPreferences())
+
+    assert [item.score for item in ranked] == [0, 0]
+    assert all("所有候選同分" in item.reasons[-1] for item in ranked)
+
+
+def test_budget_only_preference_ranks_by_price_without_location():
+    cheap = restaurant("便宜店", price_level=1)
+    on_budget = restaurant("符合預算", price_level=3)
+
+    ranked = rank_restaurants(
+        [cheap, on_budget],
+        RecommendationPreferences(budget_level=3),
+    )
+
+    assert [item.restaurant for item in ranked] == [on_budget, cheap]
+
+
 def test_missing_price_does_not_reduce_the_score_from_available_distance():
     known_price = restaurant("已知價位", price_level=3)
     unknown_price = restaurant("未提供價位", price_level=None)

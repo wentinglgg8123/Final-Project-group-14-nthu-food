@@ -44,7 +44,8 @@ FILTER_DEFAULTS = {
     "location_choices": [], "category_choices": [], "excluded_category_choices": [], "price_choices": [],
     "occasion_choice": [], "pace_choice": [], "query_choice": "", "include_closed": False,
     "max_price_choice": None, "radius_choice": "不限距離", "custom_radius": None, "open_now_only": False,
-    "recommendation_budget_level": 3, "recommendation_distance_weight": 3,
+    "recommendation_budget_enabled": False, "recommendation_budget_level": 3,
+    "recommendation_distance_weight": 3,
     "recommendation_price_weight": 3, "weighted_recommendation_mode": True,
 }
 CATALOG_PAGE_SIZE = 6
@@ -406,7 +407,11 @@ def refresh_open_restaurants(filters: Filters, displayed_ids: tuple[str, ...]) -
 
 def read_recommendation_preferences() -> RecommendationPreferences:
     return RecommendationPreferences(
-        budget_level=st.session_state.get("recommendation_budget_level", 3),
+        budget_level=(
+            st.session_state.get("recommendation_budget_level", 3)
+            if st.session_state.get("recommendation_budget_enabled", False)
+            else None
+        ),
         distance_weight=st.session_state.get("recommendation_distance_weight", 3),
         price_weight=st.session_state.get("recommendation_price_weight", 3),
     )
@@ -414,10 +419,18 @@ def read_recommendation_preferences() -> RecommendationPreferences:
 
 def render_recommendation_preferences() -> RecommendationPreferences:
     with st.expander("調整推薦偏好"):
-        st.select_slider(
-            "預算目標", options=[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5], value=3,
-            format_func=coin_label, key="recommendation_budget_level",
+        budget_enabled = st.checkbox(
+            "依預算偏好推薦",
+            key="recommendation_budget_enabled",
+            help="未勾選時不依價格排序；勾選後才使用預算目標計分。",
         )
+        if budget_enabled:
+            st.select_slider(
+                "預算目標", options=[1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5], value=3,
+                format_func=coin_label, key="recommendation_budget_level",
+            )
+        else:
+            st.caption("尚未指定預算；未定位時，所有餐廳的符合度相同。")
         st.slider(
             "距離重要程度", min_value=0, max_value=5, value=3,
             key="recommendation_distance_weight",
@@ -426,11 +439,12 @@ def render_recommendation_preferences() -> RecommendationPreferences:
         st.slider(
             "價格符合度重要程度", min_value=0, max_value=5, value=3,
             key="recommendation_price_weight",
-            help="0 代表不納入預算；未提供價位的店家不會因而扣分。",
+            disabled=not budget_enabled,
+            help="只在勾選預算偏好時生效；0 代表不納入預算，未提供價位不扣分。",
         )
         st.caption(
-            "各權重可設為 0–5。距離採直線，5 公里對應 0 分；價格依金幣級距與預算目標的差距計分。"
-            "缺少的資料不納入計算，分數不是店家評價。"
+            "距離只有在已定位且店家有座標時才計分；價格只有勾選預算偏好且店家有價位時才計分。"
+            "沒有可用偏好時所有候選同分；權重可設為 0–5，分數不是店家評價。"
         )
     return read_recommendation_preferences()
 
@@ -569,7 +583,10 @@ def render_recommendation(
     if weighted_mode:
         with st.container(key="recommendation_ranking"):
             st.subheader("加權推薦排行", anchor=False)
-            st.caption("依你的距離與預算權重排序；同分時依名單順序。")
+            if ranked and all(item.score == ranked[0].score for item in ranked):
+                st.caption("目前所有候選符合度相同，會在其中等機率抽選。")
+            else:
+                st.caption("依你的距離與預算權重排序；同分時依名單順序。")
             for index, item in enumerate(ranked[:5], start=1):
                 st.markdown(f"**{index}. {escape(item.restaurant.name)}** · 偏好符合度 {item.score:.0f}/100")
                 st.caption(" · ".join(item.reasons))

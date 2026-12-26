@@ -366,6 +366,28 @@ def account_dialog(
     client: SupabaseAuthClient | None,
     restaurants: Sequence[Restaurant],
 ) -> None:
+    st.html(
+        """<span data-account-dialog-escape hidden></span>
+        <script>
+        (() => {
+          if (window.__nthuAccountEscapeHandler) return;
+          window.__nthuAccountEscapeHandler = true;
+          document.addEventListener("keydown", (event) => {
+            if (event.key !== "Escape") return;
+            const marker = document.querySelector("[data-account-dialog-escape]");
+            const dialog = marker?.closest('[role="dialog"]');
+            const closeButton = dialog?.querySelector(
+              '[data-testid="stDialogCloseButton"], button[aria-label="Close"]'
+            );
+            if (!closeButton) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            closeButton.click();
+          }, true);
+        })();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
     if client is None:
         st.error("帳戶功能尚未設定，請網站管理員設定 Supabase 專案網址及 anon key。")
         return

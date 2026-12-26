@@ -11,12 +11,12 @@ PRICE_SCORE_PER_LEVEL = 25
 
 @dataclass(frozen=True)
 class RecommendationPreferences:
-    budget_level: float = 3
+    budget_level: float | None = None
     distance_weight: int = 3
     price_weight: int = 3
 
     def __post_init__(self) -> None:
-        if (
+        if self.budget_level is not None and (
             isinstance(self.budget_level, bool)
             or not isinstance(self.budget_level, (int, float))
             or not 1 <= self.budget_level <= 5
@@ -70,7 +70,11 @@ def rank_restaurants(
         else:
             reasons.append("距離權重為 0，未計入")
 
-        if preferences.price_weight:
+        if not preferences.price_weight:
+            reasons.append("價格權重為 0，未計入")
+        elif preferences.budget_level is None:
+            reasons.append("未指定預算目標，未計入價格")
+        else:
             level = restaurant.price_level
             if level is None:
                 reasons.append("未提供價位，未計入價格")
@@ -84,12 +88,9 @@ def rank_restaurants(
                     f"價位 {level:g} 級、目標 {preferences.budget_level:g} 級"
                     f"（符合度 {price_score:.0f} 分）"
                 )
-        else:
-            reasons.append("價格權重為 0，未計入")
-
         score = weighted_score / total_weight if total_weight else 0.0
         if not total_weight:
-            reasons.append("沒有可用的加權資料，依名單順序排列")
+            reasons.append("沒有可用的偏好資料，所有候選同分")
         ranked.append((score, index, restaurant, tuple(reasons)))
 
     ranked.sort(key=lambda item: (-item[0], item[1]))

@@ -63,6 +63,7 @@ def test_pick_renders_real_recommendations_and_records_history(app):
 def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
     state = app.session_state["picker"]
     preferences = RecommendationPreferences(budget_level=1.5, distance_weight=0, price_weight=5)
+    app.checkbox(key="recommendation_budget_enabled").check().run()
     app.select_slider(key="recommendation_budget_level").set_value(1.5)
     app.slider(key="recommendation_distance_weight").set_value(0)
     app.slider(key="recommendation_price_weight").set_value(5)
@@ -86,6 +87,19 @@ def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
     assert any("偏好符合度" in item.value for item in app.markdown)
     assert any("目標 1.5 級" in item.value for item in app.caption)
     assert any("盤面名單" in item.value for item in app.get("html"))
+
+
+def test_default_recommendation_preferences_tie_all_candidates(app):
+    eligible = [
+        restaurant for restaurant in app.session_state["picker"].restaurants
+        if not restaurant.is_closed
+    ]
+    ranked = rank_restaurants(eligible, RecommendationPreferences())
+
+    assert len(ranked) == len(eligible)
+    assert {item.score for item in ranked} == {0}
+    assert app.checkbox(key="recommendation_budget_enabled").value is False
+    assert any("所有候選符合度相同，會在其中等機率抽選" in item.value for item in app.caption)
 
 
 def test_disabling_weighted_recommendation_uses_random_draw(app, monkeypatch):
@@ -112,6 +126,7 @@ def test_weighted_unique_top_score_explains_why_there_is_no_wheel(app):
         ["最高分店", "Gongguan", "Bento", 3],
         ["較低分店", "Shida", "Ramen", 1],
     ])
+    app.checkbox(key="recommendation_budget_enabled").check().run()
     app.session_state["picker"].import_catalog(result, "加權名單.xlsx")
     app.run()
     app.button(key="pick_meal").click().run()

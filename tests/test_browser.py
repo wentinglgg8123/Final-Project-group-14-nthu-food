@@ -40,6 +40,9 @@ def app_url(tmp_path_factory):
         yield APP_URL
         return
     log_path = tmp_path_factory.mktemp("streamlit") / "server.log"
+    environment = os.environ.copy()
+    environment["SUPABASE_URL"] = "https://example.supabase.co"
+    environment["SUPABASE_ANON_KEY"] = "test-anon-key"
     with log_path.open("w+") as log:
         process = subprocess.Popen(
             [
@@ -48,6 +51,7 @@ def app_url(tmp_path_factory):
                 "--browser.gatherUsageStats", "false",
             ],
             cwd=ROOT,
+            env=environment,
             stdout=log,
             stderr=subprocess.STDOUT,
         )
@@ -1031,7 +1035,16 @@ def test_tutorial_visit_refresh_opt_out_and_manual_reopen(browser, app_url):
             page.get_by_role("button", name=action, exact=True).click()
             expect(dialog).to_have_count(1)
             expect(dialog).to_contain_text(title)
-            page.mouse.click(5, 5)
+            if action == "登入 / 註冊":
+                registration_tab = dialog.get_by_role("tab", name="註冊", exact=True)
+                if registration_tab.count():
+                    registration_tab.click()
+                    password = dialog.get_by_role("textbox", name="密碼", exact=True)
+                    if password.count():
+                        password.focus()
+                page.keyboard.press("Escape")
+            else:
+                page.mouse.click(5, 5)
             expect(dialog).to_have_count(0)
             _wait_idle(page)
             expect(page.get_by_test_id("stException")).to_have_count(0)
