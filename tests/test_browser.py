@@ -430,14 +430,14 @@ def test_actual_location_genre_price_and_occasion_filters_then_reset(page):
     _expect_cleared_filters(page)
 
 
-def test_rich_import_requires_all_features_uses_named_maps_and_restores_defaults(page):
+def test_rich_import_matches_any_selected_context_and_pace_and_restores_defaults(page):
     _import_catalog(page)
     _select_pills(page, "地點", ["公館"])
     _select_pills(page, "食物種類", ["便當"])
     _select_pills(page, "價格等級", ["🪙🪙"])
     _select_pills(page, "用餐情境", ["一個人吃", "約會", "聚餐"])
     _select_pills(page, "用餐節奏", ["快速上菜", "慢慢享用"])
-    _expect_count(page, 1)
+    _expect_count(page, 2)
     page.get_by_role("button", name="幫我決定這一餐", exact=True).click()
     expect(page.locator(f"{RESULT} h2")).to_have_text("測試旗標完整店")
     expect(page.locator(RESULT)).to_contain_text("測試學生優惠")
@@ -446,7 +446,7 @@ def test_rich_import_requires_all_features_uses_named_maps_and_restores_defaults
     query = parse_qs(urlparse(link.get_attribute("href")).query)["query"][0]
     assert "測試旗標完整店" in query and "公館" in query
     page.get_by_role("button", name="再推薦一家", exact=True).click()
-    expect(page.locator(f"{RESULT} h2")).to_have_text("測試旗標完整店")
+    expect(page.locator(f"{RESULT} h2")).to_have_text("測試缺少節奏店")
     page.get_by_role("button", name="恢復內建名單", exact=True).click()
     _expect_count(page, 119)
     expect(page.get_by_role("button", name="恢復內建名單", exact=True)).not_to_be_visible()

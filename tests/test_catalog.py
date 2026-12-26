@@ -314,9 +314,11 @@ def test_new_filters_combine_and_closed_restaurants_are_opt_in():
     ]).restaurants
     filters = Filters(location="Gongguan", category="Ramen", max_price_level=2,
                       one_person=True, dating=True, gathering=True, fast_serve=True, slow_eat=True)
-    assert [restaurant.name for restaurant in filter_restaurants(restaurants, filters)] == ["全部符合"]
+    assert [restaurant.name for restaurant in filter_restaurants(restaurants, filters)] == [
+        "全部符合", "少一條件",
+    ]
     included = filter_restaurants(restaurants, replace(filters, include_closed=True))
-    assert [restaurant.name for restaurant in included] == ["全部符合", "已關門"]
+    assert [restaurant.name for restaurant in included] == ["全部符合", "少一條件", "已關門"]
     assert len(filter_restaurants(restaurants, Filters(query="公館"))) == 3
     assert len(filter_restaurants(restaurants, Filters(query="gongguan"))) == 3
     assert len(filter_restaurants(restaurants, Filters(query="拉麵"))) == 4
@@ -403,11 +405,28 @@ def test_multiselect_groups_and_flags_are_applied_together(multiselect_catalog):
         price_levels=(1, 3), one_person=True, gathering=True,
     )
     assert [restaurant.name for restaurant in filter_restaurants(multiselect_catalog, filters)] == [
-        "公館拉麵", "師大甜點",
+        "公館拉麵", "師大甜點", "公館牛排",
     ]
     assert [restaurant.name for restaurant in filter_restaurants(
         multiselect_catalog, replace(filters, include_closed=True)
-    )] == ["公館拉麵", "師大甜點", "師大歇業"]
+    )] == ["公館拉麵", "師大甜點", "公館牛排", "師大歇業"]
+
+
+def test_occasion_and_pace_preferences_match_any_within_each_group():
+    restaurants = parse_rows([
+        RICH_HEADERS,
+        ["一人快速店", "Gongguan", "Bento", 2, "O", None, None, "O", None],
+        ["約會慢食店", "Gongguan", "Ramen", 2, None, "O", None, None, "O"],
+        ["只符合情境店", "Gongguan", "Dessert", 2, "O", None, None, None, None],
+        ["只符合節奏店", "Gongguan", "Steak", 2, None, None, None, "O", None],
+        ["都不符合店", "Gongguan", "Bento", 2, None, None, None, None, None],
+    ]).restaurants
+    filters = Filters(
+        one_person=True, dating=True, fast_serve=True, slow_eat=True,
+    )
+    assert [restaurant.name for restaurant in filter_restaurants(restaurants, filters)] == [
+        "一人快速店", "約會慢食店",
+    ]
 
 
 def test_legacy_singular_filters_and_maxima_remain_additional_constraints(multiselect_catalog):

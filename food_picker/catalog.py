@@ -52,6 +52,8 @@ GENRE_LABELS = {
     "Indian": "印度料理",
 }
 FLAG_COLUMNS = ("one_person", "dating", "gathering", "fast_serve", "slow_eat")
+OCCASION_COLUMNS = ("one_person", "dating", "gathering")
+PACE_COLUMNS = ("fast_serve", "slow_eat")
 COLUMN_NAMES = {
     "id": "RestaurantID（店家識別碼）",
     "name": "餐廳名稱",
@@ -505,8 +507,8 @@ def parse_rows(rows: Sequence[Sequence[object]]) -> ParseResult:
 def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters, now: datetime | None = None,) -> list[Restaurant]:
     """Match any selected value per group and apply all filter groups together.
 
-    Empty multi-select tuples leave that group unrestricted. Legacy singular
-    fields remain additional constraints, including their budget semantics.
+    Empty multi-select groups are unrestricted. Numeric limits and legacy exact
+    filters remain additional constraints.
     """
     query = _normalise(filters.query)
     locations = {_normalise(location) for location in filters.locations}
@@ -560,7 +562,15 @@ def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters, now:
                 continue
         if filters.max_price_level is not None and (restaurant.price_level is None or restaurant.price_level > filters.max_price_level):
             continue
-        if any(getattr(filters, column) and not getattr(restaurant, column) for column in FLAG_COLUMNS):
+        if any(getattr(filters, column) for column in OCCASION_COLUMNS) and not any(
+            getattr(filters, column) and getattr(restaurant, column)
+            for column in OCCASION_COLUMNS
+        ):
+            continue
+        if any(getattr(filters, column) for column in PACE_COLUMNS) and not any(
+            getattr(filters, column) and getattr(restaurant, column)
+            for column in PACE_COLUMNS
+        ):
             continue
         if filters.max_price is not None:
             if restaurant.price is None or not math.isfinite(restaurant.price) or restaurant.price > filters.max_price:

@@ -152,7 +152,7 @@ def test_open_now_filter_uses_taipei_schedule_for_list_and_draw(app, monkeypatch
     assert app.session_state["picker"].selected.name in open_names
 
 
-def test_all_five_feature_flags_are_required_when_selected(app):
+def test_any_selected_context_and_pace_match_within_their_groups(app):
     result = parse_rows([
         EXCEL_HEADERS,
         ["測試旗標完整店", "Gongguan", "Bento", 2, "O", "O", "O", "O", "O", "25.03, 121.54", "有座位"],
@@ -169,7 +169,7 @@ def test_all_five_feature_flags_are_required_when_selected(app):
     app.text_input(key="query_choice").set_value("測試")
     app.run()
     assert not app.exception
-    assert names(app) == ["測試旗標完整店"]
+    assert names(app) == ["測試旗標完整店", "測試缺少節奏店"]
     app.button(key="pick_meal").click().run()
     assert app.session_state["picker"].selected.name == "測試旗標完整店"
 

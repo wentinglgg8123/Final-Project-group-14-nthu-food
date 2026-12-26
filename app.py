@@ -370,7 +370,7 @@ def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
         render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice")
     with paces:
         render_filter_group("用餐節奏", ["快速上菜", "慢慢享用"], "pace_choice")
-    st.caption("未選就不限。情境和節奏要符合所有勾選項目，地點、料理和價格則各符合一項即可。")
+    st.caption("未選就不限。同類型多選符合一項即可；地點、料理、價格、用餐情境與節奏各組之間仍須同時符合。")
     places, cuisines = st.tabs(["地點", "食物種類"], key="filter_tabs")
     with places:
         render_filter_group("地點", locations, "location_choices", location_label)
