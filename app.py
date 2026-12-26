@@ -14,7 +14,9 @@ from food_picker.location_ui import coordinate_dialog, render_location
 from food_picker.holiday import render_effects, render_snowman, snowman_pick
 from food_picker.tutorial import render_tutorial, should_show_tutorial
 from food_picker.catalog import location_label, restaurant_categories
-from food_picker.auth_ui import account_dialog, render_account_controls
+from food_picker.auth_ui import (
+    account_dialog, apply_pending_account_preferences, render_account_controls,
+)
 from food_picker.defaults import DEFAULT_DATA_PATH
 from food_picker.excel import build_template, export_restaurants, parse_excel
 from food_picker.favorite_controls import (
@@ -240,6 +242,7 @@ def render_header(state: PickerSession) -> DeltaGenerator | None:
         import_dialog()
     elif coordinates:
         coordinate_dialog(state)
+    apply_pending_account_preferences(state.restaurants)
     return snowman_message
 
 

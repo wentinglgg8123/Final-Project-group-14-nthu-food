@@ -44,6 +44,7 @@ def _clear_session() -> None:
         "account_register_name",
         "account_register_email",
         "apply_profile_on_account_open",
+        "pending_account_preferences",
     ):
         st.session_state.pop(key, None)
     for key in (
@@ -103,7 +104,7 @@ def _set_account_session(
     profile = client.load_profile(session)
     st.session_state["user_profile"] = profile
     st.session_state["profile_user_id"] = session.user_id
-    _apply_preferences(profile.preferences, restaurants)
+    st.session_state["pending_account_preferences"] = True
 
 
 def _set_profile_form(profile: UserProfile, restaurants: Sequence[Restaurant]) -> None:
@@ -350,6 +351,16 @@ def close_account_dialog() -> None:
     st.session_state.pop("apply_profile_on_account_open", None)
 
 
+def apply_pending_account_preferences(restaurants: Sequence[Restaurant]) -> None:
+    if not st.session_state.pop("pending_account_preferences", False):
+        return
+    profile = st.session_state.get("user_profile")
+    session = st.session_state.get("auth_session")
+    if isinstance(profile, UserProfile) and isinstance(session, AuthSession):
+        if profile.user_id == session.user_id:
+            _apply_preferences(profile.preferences, restaurants)
+
+
 @st.dialog("我的帳戶", width="medium", on_dismiss=close_account_dialog)
 def account_dialog(
     client: SupabaseAuthClient | None,
@@ -376,7 +387,7 @@ def account_dialog(
         st.error(str(error))
     else:
         if st.session_state.pop("apply_profile_on_account_open", False):
-            _apply_preferences(profile.preferences, restaurants)
+            st.session_state["pending_account_preferences"] = True
         _profile_form(client, session, profile, restaurants)
     st.button(
         "登出",
