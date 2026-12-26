@@ -71,23 +71,24 @@ class PickerSession:
         return None
 
     def choose(self, filters: Filters, rng: Random | None = None) -> Restaurant | None:
-        previous_id = self.selected.id if self.selected else None
         eligible = [restaurant for restaurant in self.candidates(filters) if not restaurant.is_closed]
-        self.selected = choose_restaurant(eligible, previous_id, rng)
+        self.selected = choose_restaurant(eligible, rng)
         if self.selected:
             self.history = [self.selected, *[r for r in self.history if r.id != self.selected.id]][:3]
         return self.selected
 
     def choose_recommended(
         self, filters: Filters, preferences: RecommendationPreferences,
+        rng: Random | None = None,
     ) -> Restaurant | None:
-        previous_id = self.selected.id if self.selected else None
         eligible = [restaurant for restaurant in self.candidates(filters) if not restaurant.is_closed]
         ranked = rank_restaurants(eligible, preferences, self.user_location)
-        self.selected = next(
-            (item.restaurant for item in ranked if item.restaurant.id != previous_id),
-            ranked[0].restaurant if ranked else None,
-        )
+        top_score = ranked[0].score if ranked else None
+        top_ranked = [
+            item.restaurant for item in ranked
+            if item.score == top_score
+        ]
+        self.selected = choose_restaurant(top_ranked, rng)
         if self.selected:
             self.history = [self.selected, *[r for r in self.history if r.id != self.selected.id]][:3]
         return self.selected

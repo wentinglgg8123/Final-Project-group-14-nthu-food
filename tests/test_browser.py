@@ -235,7 +235,7 @@ def _download_rows(page, button_name, destination):
     return rows
 
 
-def test_default_catalog_uses_weighted_recommendations_without_consecutive_repeats(page):
+def test_random_draw_wheel_uses_full_pool_and_allows_repeats(page):
     expect(page.get_by_text("FOODFLIX", exact=True)).to_have_count(0)
     expect(page.get_by_role("combobox")).to_have_count(0)
     toolbar = page.get_by_role("toolbar", name="食物種類", exact=True)
@@ -252,6 +252,8 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
     for label in ("地點", "食物種類"):
         expect(page.get_by_role("tab", name=label, exact=True)).to_be_visible()
     _expect_count(page, 119)
+    page.get_by_role("switch", name="加權推薦", exact=True).uncheck()
+    _wait_idle(page)
     pool = page.locator(".wheel-entries li").all_text_contents()
     expected = [restaurant.name for restaurant in load_default_catalog().restaurants if not restaurant.is_closed]
     assert len(pool) == 119
@@ -332,7 +334,7 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
     expect(wheel.locator(".wheel-label")).to_have_text(pool)
     rotor.evaluate("element => element.getAnimations()[0].play()")
     expect(wheel).to_have_attribute("data-wheel-stopped", "")
-    expect(page.get_by_role("button", name="再推薦一家", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="再抽一次", exact=True)).to_be_visible()
     expect(result).to_be_visible()
     previous = result.inner_text()
     winner_label = wheel.locator(".wheel-winner .wheel-label")
@@ -391,8 +393,7 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
         (-pool.index(previous) * 360 / len(pool)) % 360, abs=1e-4
     )
     for _ in range(3):
-        page.get_by_role("button", name="再推薦一家", exact=True).click()
-        expect(result).not_to_have_text(previous)
+        page.get_by_role("button", name="再抽一次", exact=True).click()
         expect(result).to_be_visible()
         expect(wheel.locator(".wheel-label")).to_have_text(pool)
         previous = result.inner_text()
@@ -401,9 +402,8 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
     page.get_by_text("輪盤動畫", exact=True).click()
     expect(page.locator(".restaurant-wheel")).to_have_count(0)
     _wait_idle(page)
-    page.get_by_role("button", name="再推薦一家", exact=True).click()
+    page.get_by_role("button", name="再抽一次", exact=True).click()
     _wait_idle(page)
-    expect(result).not_to_have_text(previous)
     expect(result).to_be_visible()
     page.locator("summary").filter(has_text="最近推薦").click()
     expect(page.get_by_role("heading", name="最近推薦", exact=True)).to_be_visible()
@@ -439,14 +439,14 @@ def test_rich_import_matches_any_selected_context_and_pace_and_restores_defaults
     _select_pills(page, "用餐節奏", ["快速上菜", "慢慢享用"])
     _expect_count(page, 2)
     page.get_by_role("button", name="幫我決定這一餐", exact=True).click()
-    expect(page.locator(f"{RESULT} h2")).to_have_text("測試旗標完整店")
+    expect(page.locator(f"{RESULT} h2")).to_contain_text(re.compile("測試(旗標完整店|缺少節奏店)"))
     expect(page.locator(RESULT)).to_contain_text("測試學生優惠")
     link = page.get_by_role("link", name="在 Google 地圖查看", exact=True)
     expect(link).to_be_visible()
     query = parse_qs(urlparse(link.get_attribute("href")).query)["query"][0]
-    assert "測試旗標完整店" in query and "公館" in query
-    page.get_by_role("button", name="再推薦一家", exact=True).click()
-    expect(page.locator(f"{RESULT} h2")).to_have_text("測試缺少節奏店")
+    assert "測試" in query and "公館" in query
+    page.get_by_role("button", name="重算加權推薦", exact=True).click()
+    expect(page.locator(f"{RESULT} h2")).to_contain_text(re.compile("測試(旗標完整店|缺少節奏店)"))
     page.get_by_role("button", name="恢復內建名單", exact=True).click()
     _expect_count(page, 119)
     expect(page.get_by_role("button", name="恢復內建名單", exact=True)).not_to_be_visible()
@@ -860,7 +860,7 @@ def test_favorites_sync_between_cards_and_survive_reload(page):
     name = "包子商行"
     _query(page, name)
     _expect_count(page, 1)
-    list_header = page.get_by_text("我的最愛", exact=True)
+    list_header = page.get_by_text("收藏清單", exact=True)
     expect(list_header).to_be_visible()
     empty = page.get_by_text("還沒有收藏。點餐廳的星號就能加入。", exact=True)
     expect(empty).to_be_visible()
@@ -903,13 +903,15 @@ def test_favorites_sync_between_cards_and_survive_reload(page):
 
 
 def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
-    switch = page.get_by_role("switch", name="只推薦我的最愛", exact=True)
+    switch = page.get_by_role("switch", name="只推薦已收藏餐廳", exact=True)
     pick = page.locator(".st-key-pick_meal button")
     expect(switch).not_to_be_checked()
     switch.check()
+    page.get_by_role("switch", name="加權推薦", exact=True).uncheck()
+    _wait_idle(page)
     _expect_count(page, 119, available=0)
     expect(pick).to_be_disabled()
-    expect(page.get_by_text("目前沒有符合條件的收藏餐廳。", exact=False)).to_be_visible()
+    expect(page.get_by_text("目前沒有符合條件的已收藏餐廳。", exact=True)).to_be_visible()
 
     catalog = page.locator(".st-key-catalog_grid")
     names = ("包子商行", "麥當勞")
@@ -942,9 +944,9 @@ def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
     expect(result).to_have_count(1)
     pick.click()
     _wait_idle(page)
-    expect(result).to_have_text("麥當勞" if first == "包子商行" else "包子商行")
+    expect(result).to_have_text(re.compile("包子商行|麥當勞"))
 
-    expect(page.get_by_role("heading", name="我的最愛", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name="收藏清單", exact=True)).to_be_visible()
     for name in names:
         page.get_by_role("button", name=f"取消收藏 {name}", exact=True).click()
     _expect_count(page, 119, available=0)
@@ -1110,7 +1112,7 @@ def test_375_layout_snow_and_snowman(browser, app_url):
         expect(page.get_by_test_id("stToastText")).to_have_text("雪人幫你挑了：麥當勞")
         expect(page.locator(RESULT)).to_have_count(0)
         expect(page.locator(".st-key-recent_recommendations")).to_have_count(0)
-        page.get_by_role("switch", name="只推薦我的最愛").check()
+        page.get_by_role("switch", name="只推薦已收藏餐廳").check()
         _expect_count(page, 1, available=0)
         snowman.click()
         expect(page.get_by_text("雪人找不到符合條件", exact=False)).to_be_visible()

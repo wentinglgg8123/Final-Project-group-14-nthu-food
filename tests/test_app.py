@@ -46,7 +46,7 @@ def test_initial_page_loads_real_catalog_for_every_visitor(app):
     assert app.text_input[0].label == "搜尋店家"
 
 
-def test_pick_renders_real_recommendation_without_consecutive_repeats(app):
+def test_pick_renders_real_recommendations_and_records_history(app):
     app.button(key="pick_meal").click().run()
     assert not app.exception
     first = app.session_state["picker"].selected
@@ -56,7 +56,6 @@ def test_pick_renders_real_recommendation_without_consecutive_repeats(app):
     app.button(key="pick_meal").click().run()
     state = app.session_state["picker"]
     assert not app.exception
-    assert state.selected.id != first.id
     assert state.history[0] == state.selected
     assert len(state.history) == 2
 
@@ -68,27 +67,31 @@ def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
     app.slider(key="recommendation_distance_weight").set_value(0)
     app.slider(key="recommendation_price_weight").set_value(5)
     app.run()
-    expected = rank_restaurants(
+    ranked = rank_restaurants(
         [restaurant for restaurant in state.restaurants if not restaurant.is_closed],
         preferences,
-    )[0].restaurant
+    )
+    top_ranked = [
+        item.restaurant for item in ranked if item.score == ranked[0].score
+    ]
 
     app.button(key="pick_meal").click().run()
 
     assert not app.exception
-    assert app.session_state["picker"].selected == expected
+    assert app.session_state["picker"].selected in top_ranked
     assert app.select_slider(key="recommendation_budget_level").value == 1.5
     assert app.slider(key="recommendation_distance_weight").value == 0
     assert app.slider(key="recommendation_price_weight").value == 5
     assert any("加權推薦排行" in item.value for item in app.subheader)
     assert any("偏好符合度" in item.value for item in app.markdown)
     assert any("目標 1.5 級" in item.value for item in app.caption)
+    assert any("盤面名單" in item.value for item in app.get("html"))
 
 
 def test_disabling_weighted_recommendation_uses_random_draw(app, monkeypatch):
     draws = []
 
-    def choose_last(restaurants, previous_id=None, rng=None):
+    def choose_last(restaurants, rng=None):
         draws.append(restaurants)
         return restaurants[-1] if restaurants else None
 
@@ -101,6 +104,22 @@ def test_disabling_weighted_recommendation_uses_random_draw(app, monkeypatch):
     assert app.session_state["picker"].selected == draws[-1][-1]
     assert any("本次採隨機抽選" in item.value for item in app.caption)
     assert not any("加權推薦排行" in item.value for item in app.subheader)
+
+
+def test_weighted_unique_top_score_explains_why_there_is_no_wheel(app):
+    result = parse_rows([
+        EXCEL_HEADERS,
+        ["最高分店", "Gongguan", "Bento", 3],
+        ["較低分店", "Shida", "Ramen", 1],
+    ])
+    app.session_state["picker"].import_catalog(result, "加權名單.xlsx")
+    app.run()
+    app.button(key="pick_meal").click().run()
+
+    assert not app.exception
+    assert app.session_state["picker"].selected.name == "最高分店"
+    assert any("沒有同分，因此不播放輪盤" in item.value for item in app.caption)
+    assert not any("盤面名單" in item.value for item in app.get("html"))
 
 
 def test_beginner_tutorial_is_available_and_explains_the_recommendation(app):
@@ -171,7 +190,9 @@ def test_any_selected_context_and_pace_match_within_their_groups(app):
     assert not app.exception
     assert names(app) == ["測試旗標完整店", "測試缺少節奏店"]
     app.button(key="pick_meal").click().run()
-    assert app.session_state["picker"].selected.name == "測試旗標完整店"
+    assert app.session_state["picker"].selected.name in {
+        "測試旗標完整店", "測試缺少節奏店",
+    }
 
 
 def test_closed_restaurant_can_be_browsed_but_cannot_be_recommended(app):

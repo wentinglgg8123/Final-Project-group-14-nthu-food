@@ -34,7 +34,7 @@ def render_favorite_button(restaurant: Restaurant, *, context: str) -> None:
 
 def render_favorites() -> None:
     with st.container(key="favorites_panel", border=True):
-        st.subheader("我的最愛", anchor=False)
+        st.subheader("收藏清單", anchor=False)
         _favorites(key="favorites_list")
 
 

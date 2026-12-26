@@ -584,15 +584,12 @@ def filter_restaurants(restaurants: Sequence[Restaurant], filters: Filters, now:
 
 def choose_restaurant(
     restaurants: Sequence[Restaurant],
-    previous_id: str | None = None,
     rng: random.Random | None = None,
 ) -> Restaurant | None:
-    """Pick uniformly; avoid the previous restaurant whenever an alternative exists."""
+    """Draw uniformly from every eligible restaurant, with replacement."""
     if not restaurants:
         return None
-    alternatives = [restaurant for restaurant in restaurants if restaurant.id != previous_id]
-    pool = alternatives or list(restaurants)
-    return (rng if rng is not None else random.SystemRandom()).choice(pool)
+    return (rng if rng is not None else random.SystemRandom()).choice(restaurants)
 
 
 def demo_restaurants() -> list[Restaurant]:

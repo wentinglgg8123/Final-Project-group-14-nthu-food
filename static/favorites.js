@@ -103,7 +103,7 @@ function renderDrawFilter(content, ids, setStateValue) {
   toggle.type = "checkbox";
   toggle.setAttribute("role", "switch");
   toggle.checked = ids !== null;
-  label.append(toggle, "只推薦我的最愛");
+  label.append(toggle, "只推薦已收藏餐廳");
   content.append(label);
   let last = JSON.stringify(ids);
   const sync = () => {

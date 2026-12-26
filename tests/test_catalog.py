@@ -169,14 +169,14 @@ def test_filter_defends_two_kilometre_rule_for_directly_created_records():
         assert filter_restaurants([replace(restaurant, distance=distance)], Filters()) == []
 
 
-def test_selection_handles_empty_singleton_and_never_repeats_with_alternatives():
+def test_selection_draws_uniformly_with_replacement():
     restaurants = demo_restaurants()
     assert choose_restaurant([]) is None
-    assert choose_restaurant(restaurants[:1], restaurants[0].id) == restaurants[0]
+    assert choose_restaurant(restaurants[:1]) == restaurants[0]
     rng = random.Random(2026)
-    chosen_ids = {choose_restaurant(restaurants, restaurants[0].id, rng).id for _ in range(100)}
-    assert restaurants[0].id not in chosen_ids
-    assert chosen_ids == {restaurant.id for restaurant in restaurants[1:]}
+    draws = [choose_restaurant(restaurants, rng).id for _ in range(100)]
+    assert set(draws) == {restaurant.id for restaurant in restaurants}
+    assert any(first == second for first, second in zip(draws, draws[1:]))
     assert choose_restaurant(restaurants, rng=random.Random(1)) == choose_restaurant(restaurants, rng=random.Random(1))
 
 

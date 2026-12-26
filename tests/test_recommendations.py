@@ -1,4 +1,5 @@
 from dataclasses import replace
+import random
 
 import pytest
 
@@ -53,7 +54,7 @@ def test_missing_price_does_not_reduce_the_score_from_available_distance():
     assert any("未提供價位" in reason for reason in ranked[1].reasons)
 
 
-def test_session_selects_highest_rank_and_advances_without_repeating():
+def test_session_keeps_selecting_a_unique_highest_rank():
     far = restaurant("遠店", price_level=3, longitude=0.045)
     near = restaurant("近店", price_level=5)
     session = PickerSession(restaurants=[far, near])
@@ -61,8 +62,25 @@ def test_session_selects_highest_rank_and_advances_without_repeating():
     preferences = RecommendationPreferences(budget_level=3, distance_weight=5, price_weight=0)
 
     assert session.choose_recommended(Filters(), preferences) == near
-    assert session.choose_recommended(Filters(), preferences) == far
-    assert session.history == [far, near]
+    assert session.choose_recommended(Filters(), preferences) == near
+    assert session.history == [near]
+
+
+def test_session_randomly_selects_among_top_score_ties_with_replacement():
+    first = restaurant("同分甲", price_level=3)
+    second = restaurant("同分乙", price_level=3)
+    session = PickerSession(restaurants=[first, second])
+    preferences = RecommendationPreferences(budget_level=3, distance_weight=0, price_weight=5)
+    rng = random.Random(2026)
+
+    draws = [
+        session.choose_recommended(Filters(), preferences, rng)
+        for _ in range(30)
+    ]
+
+    draw_ids = [item.id for item in draws]
+    assert set(draw_ids) == {first.id, second.id}
+    assert any(first_id == second_id for first_id, second_id in zip(draw_ids, draw_ids[1:]))
 
 
 @pytest.mark.parametrize(

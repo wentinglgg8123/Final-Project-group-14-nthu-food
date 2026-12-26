@@ -164,7 +164,11 @@ def pick_meal() -> None:
     if selected is not None and st.session_state.get("wheel_mode", True):
         spin = st.session_state.get("wheel_round", 0) + 1
         st.session_state["wheel_round"] = spin
-        st.session_state["wheel_animation"] = (spin, (filters, favorite_ids), selected.id, previous_id)
+        preferences = read_recommendation_preferences() if weighted_mode else None
+        st.session_state["wheel_animation"] = (
+            spin, (filters, favorite_ids, weighted_mode, preferences),
+            selected.id, previous_id,
+        )
 
 
 def clear_import() -> None:
@@ -496,34 +500,57 @@ def render_recommendation(
         rank_restaurants(eligible, preferences, state.user_location)
         if preferences is not None else []
     )
+    top_ranked = (
+        [item.restaurant for item in ranked if item.score == ranked[0].score]
+        if ranked else []
+    )
     if weighted_mode:
         eligible = [item.restaurant for item in ranked]
     selected_id = state.selected.id if state.selected else None
     current = next((r for r in eligible if r.id == selected_id), None)
-    if wheel_mode and eligible:
-        eligible = shuffled_restaurants(eligible, "wheel_order")
+    wheel_pool = top_ranked if weighted_mode and len(top_ranked) > 1 else (
+        eligible if not weighted_mode else []
+    )
+    if wheel_mode and wheel_pool:
+        wheel_pool = shuffled_restaurants(wheel_pool, "wheel_order")
     spin, previous_id = None, None
     if animation := st.session_state.get("wheel_animation"):
         draw, draw_filters, winner_id, start_id = animation
-        if wheel_mode and current is not None and current.id == winner_id and (filters, favorite_ids) == draw_filters:
+        wheel_current = next((r for r in wheel_pool if r.id == winner_id), None)
+        if (
+            wheel_mode
+            and wheel_current is not None
+            and wheel_current.id == winner_id
+            and (filters, favorite_ids, weighted_mode, preferences) == draw_filters
+        ):
             spin, previous_id = draw, start_id
         else:
             st.session_state.pop("wheel_animation")
     with st.container(key="wheel_stage"):
         st.button(
-            "再推薦一家" if current else "幫我決定這一餐", on_click=pick_meal,
+            (
+                "重算加權推薦" if current and weighted_mode
+                else "再抽一次" if current
+                else "幫我決定這一餐"
+            ),
+            on_click=pick_meal,
             type="primary", icon=":material/shuffle:", disabled=not eligible,
             width="stretch", key="pick_meal",
         )
         if not eligible:
             if favorite_ids is not None:
-                st.info("目前沒有符合條件的收藏餐廳。可以先收藏店家，或調整篩選條件。")
+                st.info("目前沒有符合條件的已收藏餐廳。可以先收藏店家，或調整篩選條件。")
             else:
                 st.html('<div class="empty-result"><h2>沒有符合條件的餐廳</h2><p>取消幾個條件，再試一次。</p></div>')
-        elif wheel_mode:
-            render_wheel(eligible, current, spin, previous_id)
-    if wheel_mode and eligible:
-        render_wheel_entries(eligible)
+        elif wheel_mode and wheel_pool:
+            wheel_current = next((r for r in wheel_pool if current and r.id == current.id), None)
+            render_wheel(wheel_pool, wheel_current, spin, previous_id)
+        elif weighted_mode and len(top_ranked) == 1:
+            st.caption("加權推薦依最高符合度選出；沒有同分，因此不播放輪盤。")
+        elif weighted_mode and top_ranked:
+            st.caption("最高符合度有同分；輪盤動畫已關閉。")
+    if wheel_mode and wheel_pool:
+        render_wheel_entries(wheel_pool)
     if len(eligible) == 1:
         st.caption("目前只有 1 間可推薦，會推薦同一家。")
     if current is not None:
@@ -536,7 +563,8 @@ def render_recommendation(
             None,
         )
         render_recommendation_result(
-            state, current, access, current_rank, animate=wheel_mode and spin is not None,
+            state, current, access, current_rank,
+            animate=wheel_mode and bool(wheel_pool) and spin is not None,
         )
     if weighted_mode:
         with st.container(key="recommendation_ranking"):
