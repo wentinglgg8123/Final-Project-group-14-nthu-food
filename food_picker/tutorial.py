@@ -47,9 +47,9 @@ def should_show_tutorial(*, manual: bool, other_dialog: bool) -> bool:
 def render_tutorial() -> None:
     st.markdown("**1. 搜尋或篩選**  \n輸入店名，或挑選價格、用餐情境和節奏。切換「地點」和「食物種類」就能複選。沒選的條件不限。")
     st.markdown("**2. 想找附近的店？**  \n按「取得我的位置」，核對後再選搜尋半徑。距離以直線計算，未定位時不計分。")
-    st.markdown("**3. 設定推薦偏好**  \n在「調整推薦偏好」設定預算（可選半級）和距離、價格的權重。設為 0 就不考慮該項。")
-    st.markdown("**4. 幫我決定這一餐**  \n優先推薦排名最高的店，並列出前 5 名和理由。再按一次會盡量避開上一間。點星號收藏後，可開啟「只推薦我的最愛」。")
-    st.caption("推薦分數是偏好符合度，不是店家評價；缺少價格或座標資料的因素不計分。")
+    st.markdown("**3. 選擇推薦方式**  \n開啟「加權推薦」時，可在「調整推薦偏好」設定預算和距離、價格權重；關閉時會從符合條件的店家中隨機抽選。")
+    st.markdown("**4. 幫我決定這一餐**  \n加權模式優先推薦排名最高的店，並列出前 5 名和理由；隨機模式會均勻抽選。再按一次都會盡量避開上一間。點星號收藏後，可開啟「只推薦我的最愛」。")
+    st.caption("加權推薦分數是偏好符合度，不是店家評價；缺少價格或座標資料的因素不計分。")
     with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
         saved = _storage(
             key="tutorial_save", data="save", width="content", on_saved_change=lambda: None,

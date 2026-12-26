@@ -43,7 +43,7 @@ FILTER_DEFAULTS = {
     "occasion_choice": [], "pace_choice": [], "query_choice": "", "include_closed": False,
     "max_price_choice": None, "radius_choice": "不限距離", "custom_radius": None, "open_now_only": False,
     "recommendation_budget_level": 3, "recommendation_distance_weight": 3,
-    "recommendation_price_weight": 3,
+    "recommendation_price_weight": 3, "weighted_recommendation_mode": True,
 }
 CATALOG_PAGE_SIZE = 6
 SEARCH_PAGE_SIZE = 3
@@ -149,8 +149,16 @@ def pick_meal() -> None:
     state, filters, favorite_ids = picker(), read_filters(), favorite_draw_ids()
     draw_state = recommendation_picker(state, favorite_ids)
     previous_id = state.selected.id if state.selected else None
-    selected = draw_state.choose_recommended(filters, read_recommendation_preferences())
+    weighted_mode = st.session_state.get("weighted_recommendation_mode", True)
+    if weighted_mode:
+        selected = draw_state.choose_recommended(filters, read_recommendation_preferences())
+    else:
+        selected = draw_state.choose(filters)
     state.selected, state.history = draw_state.selected, draw_state.history
+    if selected is None:
+        st.session_state.pop("last_pick_weighted_mode", None)
+    else:
+        st.session_state["last_pick_weighted_mode"] = weighted_mode
     if selected is not None and st.session_state.get("wheel_mode", True):
         spin = st.session_state.get("wheel_round", 0) + 1
         st.session_state["wheel_round"] = spin
@@ -422,7 +430,7 @@ def render_recommendation_preferences() -> RecommendationPreferences:
 
 def render_recommendation_result(
     state: PickerSession, current: Restaurant, access: PageReviews,
-    recommendation: RankedRestaurant, *, animate: bool,
+    recommendation: RankedRestaurant | None, *, animate: bool,
 ) -> None:
     with st.container(key="wheel_reveal" if animate else "pick_result"):
         tags = ''.join(f'<span class="tag">{escape(label)}</span>' for label in feature_labels(current))
@@ -438,8 +446,11 @@ def render_recommendation_result(
             f'<p class="result-note">{escape(current.note or "名單沒有額外備註，出發前記得確認營業資訊。")}</p>'
             '</div></section>'
         )
-        st.caption(f"偏好符合度 {recommendation.score:.0f}/100")
-        st.caption("推薦理由：" + " · ".join(recommendation.reasons))
+        if recommendation is not None:
+            st.caption(f"偏好符合度 {recommendation.score:.0f}/100")
+            st.caption("推薦理由：" + " · ".join(recommendation.reasons))
+        else:
+            st.caption("本次採隨機抽選。")
         if state.user_location is not None:
             st.caption(distance_text(current, state.user_location))
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
@@ -467,20 +478,31 @@ def render_recommendation(
 ) -> None:
     with st.container(horizontal=True, vertical_alignment="center"):
         st.subheader("今天吃什麼？", anchor=False, width="stretch")
-        mode = st.toggle("輪盤動畫", value=True, key="wheel_mode", width="content")
-    preferences = render_recommendation_preferences()
+        wheel_mode = st.toggle("輪盤動畫", value=True, key="wheel_mode", width="content")
+        weighted_mode = st.toggle(
+            "加權推薦",
+            value=True,
+            key="weighted_recommendation_mode",
+            help="開啟時依距離與預算偏好排序；關閉時從符合條件的餐廳中隨機抽選。",
+            width="content",
+        )
+    preferences = render_recommendation_preferences() if weighted_mode else None
     favorite_ids = favorite_draw_ids()
     eligible = [r for r in candidates if not r.is_closed and (favorite_ids is None or r.id in favorite_ids)]
-    ranked = rank_restaurants(eligible, preferences, state.user_location)
-    eligible = [item.restaurant for item in ranked]
+    ranked = (
+        rank_restaurants(eligible, preferences, state.user_location)
+        if preferences is not None else []
+    )
+    if weighted_mode:
+        eligible = [item.restaurant for item in ranked]
     selected_id = state.selected.id if state.selected else None
     current = next((r for r in eligible if r.id == selected_id), None)
-    if mode and eligible:
+    if wheel_mode and eligible:
         eligible = shuffled_restaurants(eligible, "wheel_order")
     spin, previous_id = None, None
     if animation := st.session_state.get("wheel_animation"):
         draw, draw_filters, winner_id, start_id = animation
-        if mode and current is not None and current.id == winner_id and (filters, favorite_ids) == draw_filters:
+        if wheel_mode and current is not None and current.id == winner_id and (filters, favorite_ids) == draw_filters:
             spin, previous_id = draw, start_id
         else:
             st.session_state.pop("wheel_animation")
@@ -495,23 +517,31 @@ def render_recommendation(
                 st.info("目前沒有符合條件的收藏餐廳。可以先收藏店家，或調整篩選條件。")
             else:
                 st.html('<div class="empty-result"><h2>沒有符合條件的餐廳</h2><p>取消幾個條件，再試一次。</p></div>')
-        elif mode:
+        elif wheel_mode:
             render_wheel(eligible, current, spin, previous_id)
-    if mode and eligible:
+    if wheel_mode and eligible:
         render_wheel_entries(eligible)
     if len(eligible) == 1:
         st.caption("目前只有 1 間可推薦，會推薦同一家。")
     if current is not None:
-        current_rank = next(item for item in ranked if item.restaurant.id == current.id)
-        render_recommendation_result(
-            state, current, access, current_rank, animate=mode and spin is not None,
+        current_rank = next(
+            (
+                item for item in ranked
+                if item.restaurant.id == current.id
+                and st.session_state.get("last_pick_weighted_mode", True)
+            ),
+            None,
         )
-    with st.container(key="recommendation_ranking"):
-        st.subheader("加權推薦排行", anchor=False)
-        st.caption("依你的距離與預算權重排序；同分時依名單順序。")
-        for index, item in enumerate(ranked[:5], start=1):
-            st.markdown(f"**{index}. {escape(item.restaurant.name)}** · 偏好符合度 {item.score:.0f}/100")
-            st.caption(" · ".join(item.reasons))
+        render_recommendation_result(
+            state, current, access, current_rank, animate=wheel_mode and spin is not None,
+        )
+    if weighted_mode:
+        with st.container(key="recommendation_ranking"):
+            st.subheader("加權推薦排行", anchor=False)
+            st.caption("依你的距離與預算權重排序；同分時依名單順序。")
+            for index, item in enumerate(ranked[:5], start=1):
+                st.markdown(f"**{index}. {escape(item.restaurant.name)}** · 偏好符合度 {item.score:.0f}/100")
+                st.caption(" · ".join(item.reasons))
 
 
 def render_rail(title: str, subtitle: str, restaurants: list[Restaurant], key: str) -> None:

@@ -85,6 +85,24 @@ def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
     assert any("目標 1.5 級" in item.value for item in app.caption)
 
 
+def test_disabling_weighted_recommendation_uses_random_draw(app, monkeypatch):
+    draws = []
+
+    def choose_last(restaurants, previous_id=None, rng=None):
+        draws.append(restaurants)
+        return restaurants[-1] if restaurants else None
+
+    monkeypatch.setattr("food_picker.session.choose_restaurant", choose_last)
+    app.toggle(key="weighted_recommendation_mode").set_value(False).run()
+    app.button(key="pick_meal").click().run()
+
+    assert not app.exception
+    assert draws
+    assert app.session_state["picker"].selected == draws[-1][-1]
+    assert any("本次採隨機抽選" in item.value for item in app.caption)
+    assert not any("加權推薦排行" in item.value for item in app.subheader)
+
+
 def test_beginner_tutorial_is_available_and_explains_the_recommendation(app):
     assert not any("新手教學" in item.label for item in app.get("expander"))
     assert "tutorial_open" not in app.session_state
