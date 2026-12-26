@@ -16,7 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 import pytest
 
 from food_picker.defaults import load_default_catalog
-from food_picker.excel import EXCEL_HEADERS
+from food_picker.excel import EXCEL_HEADERS, OFFICIAL_NOTE_HEADER, SCHEDULE_HEADERS, SEASONAL_HOURS_HEADER
 
 pytestmark = pytest.mark.browser
 ROOT = Path(__file__).resolve().parents[1]
@@ -82,13 +82,13 @@ def browser():
 @pytest.fixture(params=[{"width": 1440, "height": 1000}, {"width": 390, "height": 844}], ids=["desktop", "mobile"])
 def page(browser, app_url, request):
     context = browser.new_context(viewport=request.param, accept_downloads=True)
+    context.add_init_script('localStorage.setItem("nthu-food:tutorial-hidden", "true")')
     page = context.new_page()
     page.set_default_timeout(15_000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(app_url)
-    expect(page.get_by_role("button", name="幫我決定這一餐", exact=True)).to_be_visible(timeout=15_000)
-    _wait_idle(page)
+    _wait_for_catalog_load(page)
     try:
         yield page
         assert errors == [], f"Uncaught browser errors: {errors}"
@@ -147,13 +147,22 @@ def _import_catalog(page):
     _expect_count(page, 3)
 
 
-def _filter_menu(page, label):
-    return page.get_by_role("button", name=re.compile(rf"^{re.escape(label)}(?: · \d+ 項)?$"))
+def _show_filter_group(page, label):
+    if label in ("地點", "食物種類"):
+        page.get_by_role("tab", name=label, exact=True).click()
+    toolbar = page.get_by_role("toolbar", name=label, exact=True)
+    expect(toolbar).to_be_visible()
+    return toolbar
+
+
+def _expect_cleared_filters(page):
+    for label in ("地點", "食物種類", "價格等級", "用餐情境", "用餐節奏"):
+        group = _show_filter_group(page, label)
+        expect(group.get_by_role("button", pressed=True)).to_have_count(0)
 
 
 def _select_pills(page, label, values):
-    menu = _filter_menu(page, label)
-    menu.click()
+    _show_filter_group(page, label)
     for value in values:
         _wait_idle(page)
         button = page.get_by_role("toolbar", name=label, exact=True).get_by_role(
@@ -163,12 +172,10 @@ def _select_pills(page, label, values):
         button.click()
         expect(button).to_have_attribute("aria-pressed", "true")
         _wait_idle(page)
-    menu.click()
 
 
 def _toggle_pill_off(page, label, value):
-    menu = _filter_menu(page, label)
-    menu.click()
+    _show_filter_group(page, label)
     _wait_idle(page)
     button = page.get_by_role("toolbar", name=label, exact=True).get_by_role(
         "button", name=value, exact=True
@@ -177,11 +184,30 @@ def _toggle_pill_off(page, label, value):
     button.click()
     expect(button).to_have_attribute("aria-pressed", "false")
     _wait_idle(page)
-    menu.click()
 
 
 def _wait_idle(page):
     expect(page.get_by_test_id("stApp")).to_have_attribute("data-test-script-state", "notRunning")
+
+
+def _wait_for_catalog_load(page):
+    # The browser's tutorial preference triggers a second render on every fresh page.
+    expect(page.get_by_role("button", name="幫我決定這一餐", exact=True)).to_be_visible(timeout=15_000)
+    expect(page.locator(".st-key-tutorial_read")).to_have_count(0)
+    _wait_idle(page)
+
+
+def _open_expander(page, title):
+    _wait_idle(page)
+    label = page.get_by_text(title, exact=True)
+    label.click()
+    # Wait for the expanding panel to settle before clicking a control inside it.
+    label.evaluate("""async label => {
+        const panel = label.closest('[data-testid="stExpander"]');
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await Promise.allSettled(panel.getAnimations({subtree: true})
+            .filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+    }""")
 
 
 def _query(page, value):
@@ -214,17 +240,17 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
     expect(page.get_by_role("combobox")).to_have_count(0)
     toolbar = page.get_by_role("toolbar", name="食物種類", exact=True)
     expect(toolbar).not_to_be_visible()
-    menu = _filter_menu(page, "食物種類")
-    menu.click()
+    _show_filter_group(page, "食物種類")
     expect(toolbar.get_by_role("button")).to_have_count(33)
-    menu.click()
+    _show_filter_group(page, "地點")
     expect(toolbar).not_to_be_visible()
+    page.locator(".stMain").evaluate("e => e.scrollTo({top: 0, behavior: 'instant'})")
     search_bounds = page.get_by_role("textbox", name="搜尋店家", exact=True).bounding_box()
     filter_bounds = page.locator(".st-key-filters_panel").bounding_box()
     assert search_bounds is not None and filter_bounds is not None
     assert 0 <= search_bounds["y"] < filter_bounds["y"] < page.viewport_size["height"]
     for label in ("地點", "食物種類"):
-        expect(_filter_menu(page, label)).to_be_visible()
+        expect(page.get_by_role("tab", name=label, exact=True)).to_be_visible()
     _expect_count(page, 119)
     pool = page.locator(".wheel-entries li").all_text_contents()
     expected = [restaurant.name for restaurant in load_default_catalog().restaurants if not restaurant.is_closed]
@@ -268,10 +294,11 @@ def test_default_catalog_uses_weighted_recommendations_without_consecutive_repea
     button = page.get_by_role("button", name="幫我決定這一餐", exact=True)
     button_box, wheel_box = button.bounding_box(), wheel.bounding_box()
     assert button_box and wheel_box
-    for position, size in (("x", "width"), ("y", "height")):
-        assert button_box[position] + button_box[size] / 2 == pytest.approx(
-            wheel_box[position] + wheel_box[size] / 2, abs=1
-        )
+    assert button_box["y"] + button_box["height"] <= wheel_box["y"]
+    assert button_box["height"] >= 52 and button_box["width"] >= wheel_box["width"]
+    assert button_box["x"] + button_box["width"] / 2 == pytest.approx(
+        wheel_box["x"] + wheel_box["width"] / 2, abs=1
+    )
     button.click()
     result = page.locator(f"{RESULT} h2")
     rotor = wheel.locator(".wheel-rotor")
@@ -397,13 +424,10 @@ def test_actual_location_genre_price_and_occasion_filters_then_reset(page):
     query = _query(page, "不存在的餐廳")
     _expect_count(page, 0)
     expect(page.get_by_role("button", name="幫我決定這一餐", exact=True)).to_be_disabled()
-    page.get_by_role("button", name="全部取消", exact=True).click()
+    page.get_by_role("button", name="清除全部條件", exact=True).click()
     _expect_count(page, 119)
     expect(query).to_have_value("")
-    expect(page.get_by_role("button", name="食物種類", exact=True)).to_be_visible()
-    expect(page.get_by_role("button", name="價格等級", exact=True)).to_be_visible()
-    for label in ("地點", "用餐情境", "用餐節奏"):
-        expect(page.get_by_role("button", name=label, exact=True)).to_be_visible()
+    _expect_cleared_filters(page)
 
 
 def test_rich_import_requires_all_features_uses_named_maps_and_restores_defaults(page):
@@ -427,7 +451,7 @@ def test_rich_import_requires_all_features_uses_named_maps_and_restores_defaults
     _expect_count(page, 119)
     expect(page.get_by_role("button", name="恢復內建名單", exact=True)).not_to_be_visible()
     expect(page.locator(RESULT)).not_to_be_visible()
-    expect(page.get_by_role("button", name="食物種類", exact=True)).to_be_visible()
+    expect(page.get_by_role("tab", name="食物種類", exact=True)).to_be_visible()
 
 
 def test_invalid_import_preserves_the_current_custom_catalog(page):
@@ -444,6 +468,7 @@ def test_invalid_import_preserves_the_current_custom_catalog(page):
 def test_page_reload_returns_to_original_bundled_catalog(page):
     _import_catalog(page)
     page.reload()
+    _wait_for_catalog_load(page)
     _expect_count(page, 119)
     expect(page.get_by_role("button", name="恢復內建名單", exact=True)).not_to_be_visible()
     expect(page.get_by_role("button", name="下載完整名單", exact=True)).to_be_visible()
@@ -462,7 +487,7 @@ def test_full_source_template_and_filtered_downloads_are_real_workbooks(page, tm
     page.get_by_role("button", name="匯入 Excel 名單", exact=True).click()
     expect(page.get_by_role("dialog")).to_be_visible()
     template = _download_rows(page, "下載 Excel 範本", tmp_path / "template.xlsx")
-    assert template[0] == EXCEL_HEADERS + ("Available time", "special available time")
+    assert template[0] == EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER + SEASONAL_HOURS_HEADER
     assert len(template) == 3
     assert all(row[0].startswith("示範・") for row in template[1:])
     page.keyboard.press("Escape")
@@ -470,9 +495,9 @@ def test_full_source_template_and_filtered_downloads_are_real_workbooks(page, tm
 
     _select_pills(page, "地點", ["小吃部"])
     _expect_count(page, 9)
-    page.get_by_text("查看全部符合條件的餐廳（9 間）", exact=True).click()
+    _open_expander(page, "查看全部符合條件的餐廳（9 間）")
     rows = _download_rows(page, "匯出篩選名單", tmp_path / "filtered.xlsx")
-    assert rows[0] == EXCEL_HEADERS + ("Available time", "special available time", "RestaurantID")
+    assert rows[0] == EXCEL_HEADERS + SCHEDULE_HEADERS + OFFICIAL_NOTE_HEADER + SEASONAL_HOURS_HEADER + ("RestaurantID",)
     assert all(row[-1].startswith("restaurant-") for row in rows[1:])
     assert len(rows) == 10
     assert all(row[1] == "小吃部" for row in rows[1:])
@@ -494,7 +519,7 @@ def test_closed_restaurant_is_visible_only_on_request_and_never_recommended(page
     expect(dialog).not_to_be_visible()
     _query(page, "測試歇業店")
     _expect_count(page, 0)
-    page.get_by_text("更多選項", exact=True).click()
+    _open_expander(page, "更多選項")
     checkbox = page.get_by_role("checkbox", name="包含已註記歇業店家", exact=True)
     page.get_by_text("包含已註記歇業店家", exact=True).click()
     expect(checkbox).to_be_checked()
@@ -502,10 +527,10 @@ def test_closed_restaurant_is_visible_only_on_request_and_never_recommended(page
     expect(page.get_by_role("button", name="幫我決定這一餐", exact=True)).to_be_disabled()
     expect(page.get_by_text(re.compile("關門了")).first).to_be_visible()
     expect(page.locator(RESULT)).not_to_be_visible()
-    page.get_by_role("button", name="全部取消", exact=True).click()
+    page.get_by_role("button", name="清除全部條件", exact=True).click()
     _expect_count(page, 1)
     if not checkbox.is_visible():
-        page.get_by_text("更多選項", exact=True).click()
+        _open_expander(page, "更多選項")
     expect(checkbox).not_to_be_checked()
 
 
@@ -539,10 +564,9 @@ def test_multiple_pills_union_within_groups_and_toggle_off_without_dropdowns(pag
     _expect_count(page, 2)
     _toggle_pill_off(page, "價格等級", "🪙🪙🪙")
     _expect_count(page, 4)
-    page.get_by_role("button", name="全部取消", exact=True).click()
+    page.get_by_role("button", name="清除全部條件", exact=True).click()
     _expect_count(page, 6)
-    for label in ("地點", "食物種類", "價格等級", "用餐情境", "用餐節奏"):
-        expect(page.get_by_role("button", name=label, exact=True)).to_be_visible()
+    _expect_cleared_filters(page)
 
 
 def test_each_filter_group_has_select_all_and_cancel_buttons(page):
@@ -553,27 +577,22 @@ def test_each_filter_group_has_select_all_and_cancel_buttons(page):
         "occasion_choice": ("用餐情境", 3),
         "pace_choice": ("用餐節奏", 2),
     }
-    for label, option_count in groups.values():
-        menu = _filter_menu(page, label)
-        menu.click()
-        group = page.get_by_test_id("stPopoverBody")
+    for key, (label, option_count) in groups.items():
+        _show_filter_group(page, label)
+        group = page.locator(f".st-key-group_{key}")
         group.get_by_role("button", name="全選", exact=True).click()
         selected = page.get_by_role("toolbar", name=label, exact=True).get_by_role("button", pressed=True)
         expect(selected).to_have_count(option_count)
         _wait_idle(page)
         group.get_by_role("button", name="取消", exact=True).click()
         expect(selected).to_have_count(0)
-        menu.click()
         _expect_count(page, 119)
-    menu = _filter_menu(page, "價格等級")
-    menu.click()
     legend = page.get_by_role("list", name="金幣價格範圍說明", exact=True)
     for price_range in ("NT$0–100", "NT$100–200", "NT$200–300", "NT$300–500", "NT$500以上"):
         expect(legend).to_contain_text(price_range)
     price_buttons = page.get_by_role("toolbar", name="價格等級", exact=True)
     expect(price_buttons.get_by_role("button")).to_have_count(5)
     expect(price_buttons).not_to_contain_text("1.5")
-    menu.click()
     _select_pills(page, "價格等級", ["🪙"])
     _expect_count(page, 77)
     expect(page.locator(".wheel-entries li").filter(has_text=re.compile(r"^7-ELEVEN$"))).to_have_count(1)
@@ -750,10 +769,8 @@ def test_search_clear_icon_is_inside_the_field_and_clears_unsent_text_preserving
     expect(page.locator(".st-key-search_results")).to_have_count(0)
     _expect_count(page, 1)
     for label, name in (("地點", "小吃部"), ("食物種類", "速食")):
-        menu = _filter_menu(page, label)
-        menu.click()
+        _show_filter_group(page, label)
         expect(page.get_by_role("toolbar", name=label, exact=True).get_by_role("button", name=name, exact=True)).to_have_attribute("aria-pressed", "true")
-        menu.click()
 
     _query(page, "麥當勞")
     query.focus()
@@ -844,7 +861,7 @@ def test_favorites_sync_between_cards_and_survive_reload(page):
     _query(page, name)
     _expect_count(page, 1)
     list_header = page.get_by_text("我的最愛", exact=True)
-    list_header.click()
+    expect(list_header).to_be_visible()
     empty = page.get_by_text("還沒有收藏。點餐廳的星號就能加入。", exact=True)
     expect(empty).to_be_visible()
 
@@ -868,16 +885,18 @@ def test_favorites_sync_between_cards_and_survive_reload(page):
     expect(recommendation_button).to_have_attribute("aria-pressed", "true")
 
     page.reload()
+    _wait_for_catalog_load(page)
     _query(page, name)
     _expect_count(page, 1)
     expect(catalog_button).to_have_attribute("aria-pressed", "true")
-    list_header.click()
+    expect(list_header).to_be_visible()
     expect(favorite_list.get_by_role("link", name=name, exact=True)).to_be_visible()
     favorite_list.get_by_role("button", name=f"取消收藏 {name}", exact=True).click()
     expect(empty).to_be_visible()
     expect(catalog_button).to_have_attribute("aria-pressed", "false")
 
     page.reload()
+    _wait_for_catalog_load(page)
     _query(page, name)
     _expect_count(page, 1)
     expect(catalog_button).to_have_attribute("aria-pressed", "false")
@@ -925,14 +944,14 @@ def test_favorites_switch_limits_draws_and_updates_when_favorites_change(page):
     _wait_idle(page)
     expect(result).to_have_text("麥當勞" if first == "包子商行" else "包子商行")
 
-    page.get_by_text("我的最愛", exact=True).click()
+    expect(page.get_by_role("heading", name="我的最愛", exact=True)).to_be_visible()
     for name in names:
         page.get_by_role("button", name=f"取消收藏 {name}", exact=True).click()
     _expect_count(page, 119, available=0)
     expect(pick).to_be_disabled()
     expect(result).to_have_count(0)
 
-    page.get_by_role("button", name="全部取消", exact=True).click()
+    page.get_by_role("button", name="清除全部條件", exact=True).click()
     expect(switch).not_to_be_checked()
     _expect_count(page, 119)
     expect(pick).to_be_enabled()
@@ -952,7 +971,7 @@ def test_small_wheel_keeps_long_names_upright_and_inside_zoom(page):
     expect(labels).to_have_count(4)
     assert sorted(labels.all_text_contents()) == sorted(names)
     page.locator(".st-key-pick_meal button").click()
-    expect(wheel.locator(".wheel-face")).to_have_css("transform", "matrix(1.12, 0, 0, 1.12, 0, 0)")
+    expect(wheel.locator(".wheel-face")).to_have_css("transform", "matrix(1.12, 0, 0, 1.12, 0, 0)", timeout=10_000)
     result = page.locator(f"{RESULT} h2")
     expect(result).to_be_visible()
     expect(wheel.locator(".wheel-winner .wheel-label")).to_have_text(result.inner_text())
@@ -972,3 +991,126 @@ def test_small_wheel_keeps_long_names_upright_and_inside_zoom(page):
                 label.scrollHeight <= label.clientHeight + 1;
         })"""
     )
+
+
+def test_tutorial_visit_refresh_opt_out_and_manual_reopen(browser, app_url):
+    with browser.new_page(viewport={"width": 375, "height": 812}) as page:
+        page.set_default_timeout(15_000)
+        page.goto(app_url)
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("新手教學", timeout=15_000)
+        expect(dialog).to_contain_text("推薦分數是偏好符合度，不是店家評價")
+        expect(dialog).to_contain_text("缺少價格或座標資料的因素不計分")
+        dialog.get_by_role("button", name="關閉", exact=True).click()
+        expect(dialog).to_have_count(0)
+        _query(page, "包子商行")
+        _expect_count(page, 1)
+        expect(dialog).to_have_count(0)
+        page.reload()
+        expect(dialog).to_contain_text("新手教學", timeout=15_000)
+        dialog.get_by_role("button", name="不再顯示").click()
+        expect(dialog).to_have_count(0)
+        assert page.evaluate("localStorage.getItem('nthu-food:tutorial-hidden')") == "true"
+
+        page.add_init_script("""window.sawDialog = false;
+            new MutationObserver(() => {
+                if (document.querySelector('[role=dialog]')) window.sawDialog = true;
+            }).observe(document, {childList:true, subtree:true});""")
+        page.reload()
+        _wait_for_catalog_load(page)
+        _expect_count(page, 119)
+        assert not page.evaluate("window.sawDialog")
+        page.get_by_role("button", name="使用說明").click()
+        expect(dialog).to_contain_text("新手教學")
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        for action, title in (("登入 / 註冊", "我的帳戶"), ("匯入 Excel 名單", "匯入餐廳名單"),
+                              ("設定餐廳位置", "Google Maps 餐廳座標"), ("使用說明", "新手教學")):
+            page.get_by_role("button", name=action, exact=True).click()
+            expect(dialog).to_have_count(1)
+            expect(dialog).to_contain_text(title)
+            page.mouse.click(5, 5)
+            expect(dialog).to_have_count(0)
+            _wait_idle(page)
+            expect(page.get_by_test_id("stException")).to_have_count(0)
+
+
+def test_tutorial_storage_blocked(browser, app_url):
+    with browser.new_page() as page:
+        page.add_init_script("""
+            for (const method of ["getItem", "setItem"]) {
+                const original = Storage.prototype[method];
+                Storage.prototype[method] = function (key, ...args) {
+                    if (key === "nthu-food:tutorial-hidden") throw new DOMException("Blocked");
+                    return original.call(this, key, ...args);
+                };
+            }
+        """)
+        page.goto(app_url)
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_contain_text("新手教學", timeout=15_000)
+        dialog.get_by_role("button", name="不再顯示").click()
+        expect(dialog).to_contain_text("瀏覽器無法儲存設定")
+        dialog.get_by_role("button").first.click()  # Streamlit's X
+        expect(dialog).to_have_count(0)
+        _query(page, "麥當勞")
+        _expect_count(page, 1)
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_test_id("stException")).to_have_count(0)
+
+
+def test_375_layout_snow_and_snowman(browser, app_url):
+    with browser.new_page(viewport={"width": 375, "height": 812}) as page:
+        page.add_init_script("""
+            localStorage.setItem("nthu-food:tutorial-hidden", "true");
+            window.snowStarts = 0;
+            addEventListener("animationstart", e => {
+                if (e.animationName === "snowfall") window.snowStarts++;
+            });
+        """)
+        page.goto(app_url)
+        _expect_count(page, 119)
+        expect(page.locator(".st-key-tutorial_read")).to_have_count(0)
+        expect(page.locator(".holiday-snow")).to_have_css("pointer-events", "none")
+        page.wait_for_function("window.snowStarts > 0")
+        expect(page.locator(".holiday-snow i")).to_have_count(0, timeout=7000)
+        starts = page.evaluate("window.snowStarts")
+        panels = [".st-key-" + key for key in (
+            "site_header", "top_search", "location_panel", "filters_panel",
+            "pick_panel", "favorites_panel", "catalog_grid", "source_strip",
+        )]
+        positions = [page.locator(selector).bounding_box()["y"] for selector in panels]
+        assert positions == sorted(positions)
+        expect(page.get_by_role("button", name="⌖ 取得我的位置")).to_be_visible()
+        expect(page.get_by_text("只顯示目前營業的餐廳", exact=True)).to_be_visible()
+        expect(page.locator(".st-key-radius_choice button:disabled")).to_have_count(8)
+        for tab in ("地點", "食物種類"):
+            _show_filter_group(page, tab)
+            assert page.evaluate("""() => {
+                const main = document.querySelector('.stMain');
+                return document.documentElement.scrollWidth <= innerWidth &&
+                    main.scrollWidth <= main.clientWidth &&
+                    [...document.querySelectorAll('.st-key-filters_panel button[data-variant=pills]')]
+                        .filter(e => e.offsetWidth).every(e => e.getBoundingClientRect().right <= innerWidth);
+            }""")
+        _query(page, "麥當勞")
+        _expect_count(page, 1)
+        snowman = page.get_by_role("button", name="雪人幫我挑", exact=True)
+        snowman.click()
+        expect(page.get_by_test_id("stToastText")).to_have_text("雪人幫你挑了：麥當勞")
+        expect(page.locator(RESULT)).to_have_count(0)
+        expect(page.locator(".st-key-recent_recommendations")).to_have_count(0)
+        page.get_by_role("switch", name="只推薦我的最愛").check()
+        _expect_count(page, 1, available=0)
+        snowman.click()
+        expect(page.get_by_text("雪人找不到符合條件", exact=False)).to_be_visible()
+        page.get_by_text("關閉節日特效", exact=True).click()
+        expect(snowman).to_have_count(0)
+        assert page.evaluate("window.snowStarts") == starts
+        page.emulate_media(reduced_motion="reduce")
+        page.reload()
+        _wait_for_catalog_load(page)
+        _expect_count(page, 119)
+        expect(page.locator(".holiday-snow")).to_have_css("display", "none")
+        expect(page.locator(".holiday-snow i")).to_have_count(0)
+        assert page.evaluate("window.snowStarts") == 0

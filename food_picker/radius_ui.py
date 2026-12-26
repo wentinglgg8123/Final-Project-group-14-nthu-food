@@ -23,18 +23,22 @@ def selected_radius() -> int | None:
 
 
 def render_radius_menu(origin: UserLocation | None) -> None:
-    radius = selected_radius() if origin else None
-    label = f"距離 · {radius:,} 公尺" if radius is not None else "距離"
-    with st.popover(label, icon=":material/radar:", width="stretch", key="radius_menu"):
+    with st.container(key="radius_menu", gap="xsmall"):
+        st.markdown("**距離**")
         if origin is None:
-            st.caption("請先在「找離我近的餐廳」取得你的位置。")
-        choice = st.selectbox("搜尋半徑", RADIUS_PRESETS, key="radius_choice", disabled=origin is None)
+            st.caption("請先取得並確認你的位置，再選擇搜尋半徑。")
+        choice = st.pills(
+            "搜尋半徑", list(RADIUS_PRESETS), key="radius_choice", required=True,
+            default="不限距離", disabled=origin is None, label_visibility="collapsed",
+            width="stretch", wrap=True,
+        )
         if choice == "自訂距離":
             st.number_input(
                 "自訂半徑（公尺）", min_value=1, value=None, step=1,
                 placeholder="輸入公尺數", key="custom_radius", disabled=origin is None,
             )
-        st.caption("只保留半徑內且有座標的店家，距離以直線計算。")
+        if origin is not None:
+            st.caption("只保留半徑內且有座標的店家，距離以直線計算。")
 
 
 def render_radius_preview(origin: UserLocation, radius: int, restaurants: list[Restaurant]) -> None:

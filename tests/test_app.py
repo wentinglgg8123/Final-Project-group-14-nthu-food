@@ -38,8 +38,9 @@ def test_initial_page_loads_real_catalog_for_every_visitor(app):
     assert app.pills(key="location_choices").value == []
     assert len(app.pills(key="location_choices").options) == 17
     assert len(app.pills(key="category_choices").options) == 33
-    assert app.selectbox(key="radius_choice").disabled and len(app.multiselect) == 0
-    assert len(app.pills) == 6
+    assert app.pills(key="radius_choice").disabled and len(app.multiselect) == 0
+    assert len(app.pills) == 7
+    assert [tab.label for tab in app.tabs] == ["地點", "食物種類"]
     assert not any("FOODFLIX" in element.value for element in app.get("html"))
     assert app.text_input[0].key == "query_choice"
     assert app.text_input[0].label == "搜尋店家"
@@ -85,8 +86,17 @@ def test_app_uses_the_highest_weighted_rank_and_shows_its_reasons(app):
 
 
 def test_beginner_tutorial_is_available_and_explains_the_recommendation(app):
-    assert any("新手教學" in item.label for item in app.get("expander"))
+    assert not any("新手教學" in item.label for item in app.get("expander"))
+    assert "tutorial_open" not in app.session_state
+    app.button(key="open_tutorial").click().run()
+    assert not app.exception
+    assert app.session_state["tutorial_open"]
+    assert app.button(key="close_tutorial").label == "關閉"
     assert any("缺少價格或座標資料" in item.value for item in app.caption)
+    app.button(key="close_tutorial").click().run()
+    app.run()
+    assert not app.exception and not app.session_state["tutorial_open"]
+    assert not any("缺少價格或座標資料" in item.value for item in app.caption)
 
 
 def test_location_genre_price_and_occasion_filters_combine_on_actual_data(app):

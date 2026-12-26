@@ -18,7 +18,7 @@ _control = components.component(
         <button data-review type="button" hidden>先核對目前結果</button>
         <button data-clear type="button" hidden>清除位置</button>
         <span data-status role="status" aria-live="polite"></span></div>""",
-    css='\n.controls{display:flex;gap:10px;align-items:center;\nflex-wrap:wrap;font:14px sans-serif;color:#5e6d62}button{border:1px solid #b8cdbd;background:#eef2ed;color:#27624e;border-radius:7px;padding:10px 14px;cursor:pointer}button:focus-visible{outline:3px solid #27624e}button:disabled{opacity:.6;cursor:wait}[hidden]{display:none!important}',
+    css='\n.controls{display:flex;gap:10px;align-items:center;\nflex-wrap:wrap;font:14px sans-serif;color:#5e6d62}button{min-height:44px;border:1px solid #b8cdbd;background:#fff;color:#27624e;border-radius:7px;padding:10px 14px;cursor:pointer}[data-locate]{font-weight:600;border-color:#27624e;background:#e1efe7}button:focus-visible{outline:3px solid #27624e}button:disabled{opacity:.6;cursor:wait}[hidden]{display:none!important}',
     js=(ASSETS / 'geolocation.js').read_text(encoding='utf-8'),
 )
 ERRORS = {
@@ -163,23 +163,31 @@ def _manual_location():
                     st.rerun()
 
 
+def open_coordinate_dialog():
+    st.session_state['coordinates_dialog_open'] = True
+
+
 def render_location(state):
-    with st.expander('⌖ 找離我近的餐廳', expanded=False):
-        st.caption('只在按下定位按鈕後取樣，最多 12 秒。候選位置傳至本站供本次核對，確認後才用於篩選。')
+    with st.container(key='location_panel', gap='xsmall'):
+        st.subheader('找離我近的餐廳', anchor=False)
+        st.caption('按下按鈕才會定位，最多等 12 秒。核對後再決定是否使用這個位置。')
         if pending := st.session_state.get('pending_location'):
             _review_location(state, *pending)
-        else:
-            result = _control(key='location_control', data={'active': state.user_location is not None},
-                              on_event_change=lambda: None)
-            event = result.event
-            if isinstance(event, dict) and event.get('nonce') and event['nonce'] != st.session_state.get('last_location_event'):
-                st.session_state['last_location_event'] = event['nonce']
-                try:
-                    handle_location_event(state, event)
-                except ValidationError as error:
-                    st.session_state['location_error'] = str(error)
-                st.rerun()
-        _manual_location()
+        with st.container(horizontal=True, vertical_alignment='center', gap='small'):
+            if not pending:
+                result = _control(key='location_control', width='content', data={'active': state.user_location is not None},
+                                  on_event_change=lambda: None)
+                event = result.event
+                if isinstance(event, dict) and event.get('nonce') and event['nonce'] != st.session_state.get('last_location_event'):
+                    st.session_state['last_location_event'] = event['nonce']
+                    try:
+                        handle_location_event(state, event)
+                    except ValidationError as error:
+                        st.session_state['location_error'] = str(error)
+                    st.rerun()
+            _manual_location()
+            st.button('設定餐廳位置', key='edit_coordinates', type='tertiary',
+                      on_click=open_coordinate_dialog)
         if message := st.session_state.get('location_error'):
             st.warning(message + (' 仍使用先前取得的位置，可按清除位置移除。' if state.user_location else ''))
         if state.user_location:
@@ -200,7 +208,3 @@ def render_location(state):
         st.caption(f'目前 {known}/{len(state.restaurants)} 間餐廳可計算距離。')
         if known < len(state.restaurants):
             st.info('名單中有店家尚未填入 Google Maps 座標；補上後才能比較遠近。')
-        if st.button('設定餐廳位置', key='edit_coordinates'):
-            st.session_state['coordinates_dialog_open'] = True
-        if st.session_state.get('coordinates_dialog_open'):
-            coordinate_dialog(state)

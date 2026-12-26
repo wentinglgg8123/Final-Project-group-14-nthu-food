@@ -7,11 +7,14 @@ from random import SystemRandom
 from unicodedata import normalize
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from food_picker.distance import distance_text, nearest_first
-from food_picker.location_ui import render_location
+from food_picker.location_ui import coordinate_dialog, render_location
+from food_picker.holiday import render_effects, render_snowman, snowman_pick
+from food_picker.tutorial import render_tutorial, should_show_tutorial
 from food_picker.catalog import location_label, restaurant_categories
-from food_picker.auth_ui import render_account_controls
+from food_picker.auth_ui import account_dialog, render_account_controls
 from food_picker.defaults import DEFAULT_DATA_PATH
 from food_picker.excel import build_template, export_restaurants, parse_excel
 from food_picker.favorite_controls import (
@@ -166,7 +169,11 @@ def template_bytes() -> bytes:
     return build_template()
 
 
-@st.dialog("匯入餐廳名單", width="medium")
+def close_import_dialog() -> None:
+    st.session_state["import_dialog_open"] = False
+
+
+@st.dialog("匯入餐廳名單", width="medium", on_dismiss=close_import_dialog)
 def import_dialog() -> None:
     st.write("網站已內建完整名單；也可以用你自己的 Excel 暫時替換。")
     uploaded = st.file_uploader(
@@ -181,6 +188,7 @@ def import_dialog() -> None:
         except ValidationError as exc:
             st.error(str(exc))
         else:
+            close_import_dialog()
             picker().import_catalog(result, uploaded.name)
             reset_filters()
             st.session_state["notice"] = f"已匯入 {len(result.restaurants)} 間餐廳，開始你的美食探索。"
@@ -197,15 +205,34 @@ def import_dialog() -> None:
     st.info("自訂名單會傳送至本站 Python 服務解析，僅保留於你的工作階段；重新整理後會回到內建名單。")
 
 
-def render_header() -> None:
-    brand, account, upload = st.columns([3, 1, 1], vertical_alignment="center")
-    with brand:
-        st.html('<header class="brand" id="top"><h1><a href="#discover" class="wordmark">清大食刻表</a></h1><span>找一家，吃頓好的。</span></header>')
-    with account:
-        render_account_controls(picker().restaurants)
-    with upload:
-        if st.button("匯入 Excel 名單", icon=":material/upload:", width="stretch"):
-            import_dialog()
+def render_header(state: PickerSession) -> DeltaGenerator | None:
+    with st.container(key="site_header", gap="xsmall"):
+        with st.container(horizontal=True, vertical_alignment="center", key="navigation"):
+            with st.container(horizontal=True, vertical_alignment="center", key="identity"):
+                st.html('<header class="brand" id="top"><h1><a href="#top" class="wordmark">清大食刻表</a></h1><span>找一家，吃頓好的。</span></header>', width="content")
+                pick_random = render_snowman()
+            manual = st.button("使用說明", key="open_tutorial", icon=":material/help_outline:")
+            client = render_account_controls()
+            if st.button("匯入 Excel 名單", key="open_import", icon=":material/upload:", type="tertiary"):
+                st.session_state["import_dialog_open"] = True
+        with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+            snowman_message = st.empty() if pick_random else None
+            render_effects()
+
+    # Button callbacks (including coordinates further down the page) run before
+    # this dispatch. Resolve all four requests before rendering filter widgets.
+    account = st.session_state.get("account_dialog_open", False)
+    upload = st.session_state.get("import_dialog_open", False)
+    coordinates = st.session_state.get("coordinates_dialog_open", False)
+    if should_show_tutorial(manual=manual, other_dialog=account or upload or coordinates):
+        render_tutorial()
+    elif account:
+        account_dialog(client, state.restaurants)
+    elif upload:
+        import_dialog()
+    elif coordinates:
+        coordinate_dialog(state)
+    return snowman_message
 
 
 def render_restaurant_cards(restaurants: list[Restaurant], access: PageReviews, *, context: str) -> None:
@@ -229,7 +256,7 @@ def render_search(state: PickerSession, access: PageReviews) -> None:
     with st.container(key="top_search"):
         query = st.text_input(
             "搜尋店家", key="query_choice", max_chars=200,
-            placeholder="輸入店名，即時搜尋並直接評論", icon=":material/search:",
+            placeholder="輸入店名即時搜尋", icon=":material/search:",
             live="350ms",
         )
         st.button(
@@ -296,61 +323,53 @@ def render_source(state: PickerSession) -> None:
                 st.warning(warning)
 
 
-def render_filter_group(label: str, options: list, key: str, format_func=str, help_text: str | None = None, help_html: str | None = None,) -> None:
+def render_filter_group(label: str, options: list, key: str, format_func=str) -> None:
     count = len(st.session_state.get(key, []))
-    title = f"{label} · {count} 項" if count else label
-    with st.popover(title, width="stretch", key=f"group_{key}", disabled=not options):
-        with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            st.markdown(f"**{label}**", width="stretch")
+    title = f"{label} · 已選 {count} 項" if count else label
+    with st.container(key=f"group_{key}", gap="xsmall"):
+        with st.container(horizontal=True, vertical_alignment="center", gap="xsmall"):
+            st.markdown(f"**{title}**", width="stretch")
             st.button("全選", key=f"select_all_{key}", on_click=set_filter_choices,
-                      args=(key, options), type="tertiary")
+                      args=(key, options), type="tertiary", disabled=not options)
             st.button("取消", key=f"clear_{key}", on_click=set_filter_choices,
-                      args=(key, []), type="tertiary")
+                      args=(key, []), type="tertiary", disabled=not options)
         st.pills(label, options, selection_mode="multi", format_func=format_func,
                  key=key, width="stretch", wrap=True, label_visibility="collapsed")
-        if help_html:
-            st.html(help_html)
-        if help_text:
-            st.caption(help_text)
 
 
 def render_filters(state: PickerSession) -> tuple[Filters, list[Restaurant]]:
-    st.html('<div id="discover"></div>')
     with st.container(horizontal=True, vertical_alignment="center"):
         st.subheader("篩選條件", anchor=False, width="stretch")
-        st.button("全部取消", key="clear_all_filters", on_click=reset_filters, type="tertiary")
-    st.caption("開啟選單即可複選。地點、料理與價格各組內符合任一項，未選則不限。")
+        st.button("清除全部條件", key="clear_all_filters", on_click=reset_filters,
+                  type="tertiary", help="清除搜尋、篩選條件與本次推薦偏好")
+    with st.container(horizontal=True, vertical_alignment="center", key="quick_filters"):
+        st.checkbox(
+            "只顯示目前營業的餐廳", key="open_now_only", width="content",
+            help="以台北時間比對名單上的營業時段與固定公休。「假日」按週六、週日計算，臨時調整以店家公告為準。",
+        )
+        render_favorite_draw_filter()
+
     locations = sorted({r.location for r in state.restaurants if r.location}, key=location_label)
     cuisine_options = sorted({category for r in state.restaurants for category in restaurant_categories(r)})
-    with st.container(key="filter_menus"):
-        places, cuisines, distance = st.columns(3, gap="small")
-        with places:
-            render_filter_group("地點", locations, "location_choices", location_label)
-        with cuisines:
-            render_filter_group("食物種類", cuisine_options, "category_choices")
-        with distance:
-            render_radius_menu(state.user_location)
-        prices, occasions, paces = st.columns(3, gap="small")
-        with prices:
-            render_filter_group(
-                "價格等級", list(range(1, 6)), "price_choices", coin_label,
-                help_text=f"半枚金幣符合相鄰兩組。1.5 枚（{DISPLAY_PRICE_RANGES[1.5]}）可選 1 枚或 2 枚。",
-                help_html=price_legend_html(),
-            )
-        with occasions:
-            render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice", help_text="可複選，需同時符合所選情境。",)
-        with paces:
-            render_filter_group( "用餐節奏", ["快速上菜", "慢慢享用"], "pace_choice", help_text="可複選，需同時符合所選節奏。",)
-    render_favorite_draw_filter()
+    render_filter_group("價格等級", list(range(1, 6)), "price_choices", coin_label)
+    st.html(price_legend_html())
+    st.caption(f"半枚金幣符合相鄰兩組。1.5 枚（{DISPLAY_PRICE_RANGES[1.5]}）可選 1 枚或 2 枚。")
+    occasions, paces = st.columns(2, gap="medium")
+    with occasions:
+        render_filter_group("用餐情境", ["一個人吃", "約會", "聚餐"], "occasion_choice")
+    with paces:
+        render_filter_group("用餐節奏", ["快速上菜", "慢慢享用"], "pace_choice")
+    st.caption("未選就不限。情境和節奏要符合所有勾選項目，地點、料理和價格則各符合一項即可。")
+    places, cuisines = st.tabs(["地點", "食物種類"], key="filter_tabs")
+    with places:
+        render_filter_group("地點", locations, "location_choices", location_label)
+    with cuisines:
+        render_filter_group("食物種類", cuisine_options, "category_choices")
+    render_radius_menu(state.user_location)
     with st.expander("更多選項"):
         render_filter_group("排除料理種類", cuisine_options, "excluded_category_choices")
-        st.caption("選取後，含有這些料理標籤的餐廳都會被排除。")
-        st.checkbox("包含已註記歇業店家", key="include_closed", help="僅供瀏覽與查詢；歇業店家不參與推薦。")
-        st.checkbox(
-            "只顯示目前營業的餐廳",
-            key="open_now_only",
-            help="以台北時間比對名單上的營業時段與固定公休，勾選後會自動更新。「假日」按週六、週日計算，臨時調整以店家公告為準。",
-        )
+        st.caption("含有這些料理標籤的餐廳都會被排除。")
+        st.checkbox("包含已註記歇業店家", key="include_closed", help="只供查詢，歇業店家不參與推薦。")
         if any(r.price is not None for r in state.restaurants):
             st.number_input("最高均消（元）", min_value=0.0, value=None, key="max_price_choice", help="僅適用舊版中文名單中提供均消的資料。")
     filters = read_filters()
@@ -433,36 +452,6 @@ def render_recommendation_result(
                            load_error=access.failed, context="recommendation")
 
 
-def render_tutorial() -> None:
-    with st.expander("新手教學｜快速找到下一餐"):
-        first, second = st.columns(2, gap="medium")
-        with first:
-            st.markdown(
-                "**1. 搜尋或篩選**  \n"
-                "輸入店名可直接找店；也可依地點、料理、價格和用餐情境縮小候選名單。"
-            )
-            st.markdown(
-                "**2. 設定你的偏好**  \n"
-                "在「調整推薦偏好」選預算目標，再調整距離與價格符合度權重。權重設為 0 "
-                "就不考慮該項；預算支援半級。"
-            )
-        with second:
-            st.markdown(
-                "**3. 開始推薦**  \n"
-                "按「幫我決定這一餐」，系統會推薦排名最高的店，並顯示前 5 名與推薦理由。"
-                "再按一次會優先避開上一間。"
-            )
-            st.markdown(
-                "**想找附近的店？**  \n"
-                "先取得並確認你的位置，再設定距離半徑。距離用直線計算；未定位或店家缺座標時，"
-                "距離不會納入計分。"
-            )
-        st.caption(
-            "推薦分數是你設定的偏好符合度，不是店家評價；缺少價格或座標資料的因素不計分。"
-            "點星號收藏餐廳後，可開啟「只推薦我的最愛」。"
-        )
-
-
 def shuffled_restaurants(restaurants: list[Restaurant], key: str) -> list[Restaurant]:
     restaurants_by_id = {restaurant.id: restaurant for restaurant in restaurants}
     order = st.session_state.get(key, [])
@@ -476,6 +465,9 @@ def shuffled_restaurants(restaurants: list[Restaurant], key: str) -> list[Restau
 def render_recommendation(
     state: PickerSession, filters: Filters, candidates: list[Restaurant], access: PageReviews,
 ) -> None:
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.subheader("今天吃什麼？", anchor=False, width="stretch")
+        mode = st.toggle("輪盤動畫", value=True, key="wheel_mode", width="content")
     preferences = render_recommendation_preferences()
     favorite_ids = favorite_draw_ids()
     eligible = [r for r in candidates if not r.is_closed and (favorite_ids is None or r.id in favorite_ids)]
@@ -483,9 +475,6 @@ def render_recommendation(
     eligible = [item.restaurant for item in ranked]
     selected_id = state.selected.id if state.selected else None
     current = next((r for r in eligible if r.id == selected_id), None)
-    with st.container(horizontal=True, vertical_alignment="center"):
-        st.subheader("依偏好推薦", anchor=False, width="stretch")
-        mode = st.toggle("輪盤動畫", value=True, key="wheel_mode", width="content")
     if mode and eligible:
         eligible = shuffled_restaurants(eligible, "wheel_order")
     spin, previous_id = None, None
@@ -496,6 +485,11 @@ def render_recommendation(
         else:
             st.session_state.pop("wheel_animation")
     with st.container(key="wheel_stage"):
+        st.button(
+            "再推薦一家" if current else "幫我決定這一餐", on_click=pick_meal,
+            type="primary", icon=":material/shuffle:", disabled=not eligible,
+            width="stretch", key="pick_meal",
+        )
         if not eligible:
             if favorite_ids is not None:
                 st.info("目前沒有符合條件的收藏餐廳。可以先收藏店家，或調整篩選條件。")
@@ -503,11 +497,6 @@ def render_recommendation(
                 st.html('<div class="empty-result"><h2>沒有符合條件的餐廳</h2><p>取消幾個條件，再試一次。</p></div>')
         elif mode:
             render_wheel(eligible, current, spin, previous_id)
-        st.button(
-            "再推薦一家" if current else "幫我決定這一餐", on_click=pick_meal,
-            type="primary", icon=":material/shuffle:", disabled=not eligible,
-            width="stretch", key="pick_meal",
-        )
     if mode and eligible:
         render_wheel_entries(eligible)
     if len(eligible) == 1:
@@ -586,7 +575,7 @@ def render_catalog(state: PickerSession, candidates: list[Restaurant], access: P
 def render_footer(state: PickerSession) -> None:
     render_source(state)
     st.download_button("下載完整名單", DEFAULT_DATA_PATH.read_bytes(), file_name="清大食物 最新版.xlsx", mime=MIME_XLSX, on_click="ignore", icon=":material/download:")
-    st.caption("金幣依你指定的價格區間對照 Excel 分級；未填價格不推測。店家資訊與實際消費請以現場為準。")
+    st.caption("金幣代表參考價格範圍。店家資訊與實際消費請以現場為準。")
     st.caption("內建名單供所有訪客使用；你額外匯入的名單僅存於自己的工作階段，重新整理後會恢復內建名單。")
 
 
@@ -599,15 +588,18 @@ def main() -> None:
         st.error(f"無法載入內建名單：{exc}")
         st.stop()
     access = PageReviews()
+    snowman_message = render_header(state)
     render_search(state, access)
-    render_header()
-    render_tutorial()
-    render_favorites()
     render_location(state)
     with st.container(border=True, key="filters_panel"):
         filters, candidates = render_filters(state)
+    if snowman_message is not None:
+        # Streamlit deduplicates toasts while the previous one is still visible.
+        # Keep the latest pick readable by the button until the next interaction.
+        snowman_message.text(snowman_pick(candidates, favorite_draw_ids()))
     with st.container(border=True, key="pick_panel"):
         render_recommendation(state, filters, candidates, access)
+    render_favorites()
     render_catalog(state, candidates, access)
     render_footer(state)
     if filters.open_now_only:

@@ -319,8 +319,12 @@ def _profile_form(
             st.success("個人資料與偏好已儲存，篩選條件也已更新。")
 
 
-@st.dialog("我的帳戶", width="medium")
-def _account_dialog(
+def close_account_dialog() -> None:
+    st.session_state["account_dialog_open"] = False
+
+
+@st.dialog("我的帳戶", width="medium", on_dismiss=close_account_dialog)
+def account_dialog(
     client: SupabaseAuthClient | None,
     restaurants: Sequence[Restaurant],
 ) -> None:
@@ -354,8 +358,8 @@ def _account_dialog(
     )
 
 
-def render_account_controls(restaurants: Sequence[Restaurant]) -> None:
-    """Render the account button, refresh expiring sessions, and open the profile."""
+def render_account_controls() -> SupabaseAuthClient | None:
+    """Render the account button and refresh expiring sessions."""
     try:
         client = _client()
     except AuthError as error:
@@ -384,13 +388,10 @@ def render_account_controls(restaurants: Sequence[Restaurant]) -> None:
         else session.email if isinstance(session, AuthSession) else ""
     )
     button_label = f"帳戶：{label}" if label else "登入 / 註冊"
-    if st.button(button_label, key="open_account", icon=":material/person:", width="stretch"):
+    if st.button(button_label, key="open_account", icon=":material/person:"):
         st.session_state["account_dialog_open"] = True
     if notice := st.session_state.pop("auth_notice", None):
         _show_notice(notice)
     if error := st.session_state.get("auth_configuration_error"):
         st.warning(error)
-    elif client is None:
-        st.caption("帳戶服務尚未設定。")
-    if st.session_state.get("account_dialog_open"):
-        _account_dialog(client, restaurants)
+    return client

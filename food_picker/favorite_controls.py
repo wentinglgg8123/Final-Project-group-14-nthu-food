@@ -33,7 +33,8 @@ def render_favorite_button(restaurant: Restaurant, *, context: str) -> None:
 
 
 def render_favorites() -> None:
-    with st.expander("我的最愛"):
+    with st.container(key="favorites_panel", border=True):
+        st.subheader("我的最愛", anchor=False)
         _favorites(key="favorites_list")
 
 
@@ -54,7 +55,7 @@ def reset_favorite_draw_filter() -> None:
 def render_favorite_draw_filter() -> None:
     ids = favorite_draw_ids()
     _favorites(
-        key=_FILTER_KEY,
+        key=_FILTER_KEY, width="content",
         data={"drawFilter": True, "ids": sorted(ids) if ids is not None else None},
         default={"ids": None},
         on_ids_change=lambda: None,

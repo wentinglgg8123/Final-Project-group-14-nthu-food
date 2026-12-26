@@ -1,0 +1,59 @@
+"""One automatic introduction per visit, with a browser-local opt-out."""
+
+from pathlib import Path
+
+import streamlit as st
+from streamlit.components.v2 import component
+
+
+_storage = component(
+    "tutorial_storage",
+    html='<div class="tutorial-storage"></div>',
+    js=(Path(__file__).resolve().parents[1] / "static" / "tutorial.js").read_text(encoding="utf-8"),
+    isolate_styles=False,
+)
+
+
+def close_tutorial() -> None:
+    st.session_state["tutorial_open"] = False
+
+
+def should_show_tutorial(*, manual: bool, other_dialog: bool) -> bool:
+    """An explicit action takes precedence even if the browser reply is delayed."""
+    if st.session_state.get("tutorial_open"):
+        return True
+    if other_dialog:
+        st.session_state["tutorial_checked"] = True
+        return False
+    if not manual:
+        if st.session_state.get("tutorial_checked"):
+            return False
+        hidden = st.session_state.get("tutorial_read", {}).get("hidden")
+        if hidden is None:
+            _storage(
+                key="tutorial_read", data="read", default={"hidden": None},
+                on_hidden_change=lambda: None,
+            )
+            return False
+        if hidden:
+            st.session_state["tutorial_checked"] = True
+            return False
+    st.session_state["tutorial_checked"] = True
+    st.session_state["tutorial_open"] = True
+    return True
+
+
+@st.dialog("新手教學｜找下一餐", on_dismiss=close_tutorial)
+def render_tutorial() -> None:
+    st.markdown("**1. 搜尋或篩選**  \n輸入店名，或挑選價格、用餐情境和節奏。切換「地點」和「食物種類」就能複選。沒選的條件不限。")
+    st.markdown("**2. 想找附近的店？**  \n按「取得我的位置」，核對後再選搜尋半徑。距離以直線計算，未定位時不計分。")
+    st.markdown("**3. 設定推薦偏好**  \n在「調整推薦偏好」設定預算（可選半級）和距離、價格的權重。設為 0 就不考慮該項。")
+    st.markdown("**4. 幫我決定這一餐**  \n優先推薦排名最高的店，並列出前 5 名和理由。再按一次會盡量避開上一間。點星號收藏後，可開啟「只推薦我的最愛」。")
+    st.caption("推薦分數是偏好符合度，不是店家評價；缺少價格或座標資料的因素不計分。")
+    with st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center"):
+        saved = _storage(
+            key="tutorial_save", data="save", width="content", on_saved_change=lambda: None,
+        )
+        if st.button("關閉", key="close_tutorial", type="primary") or saved.saved:
+            close_tutorial()
+            st.rerun()

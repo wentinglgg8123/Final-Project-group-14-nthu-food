@@ -41,6 +41,13 @@ def location_site():
             process.wait()
 
 
+def _open_location_page(page, url):
+    page.add_init_script('localStorage.setItem("nthu-food:tutorial-hidden", "true")')
+    page.goto(url)
+    expect(page.get_by_role('heading', name='找離我近的餐廳')).to_be_visible(timeout=30000)
+    expect(page.locator('.st-key-tutorial_read')).to_have_count(0)
+
+
 def test_radius_menu_filters_wheel_and_catalog_and_resets_with_location(location_site):
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path='/usr/bin/chromium', args=['--no-sandbox'])
@@ -50,38 +57,34 @@ def test_radius_menu_filters_wheel_and_catalog_and_resets_with_location(location
             permissions=['geolocation'],
         )
         page = context.new_page()
-        page.goto(location_site)
-        page.get_by_text('⌖ 找離我近的餐廳', exact=True).click()
+        _open_location_page(page, location_site)
         context.set_geolocation({'latitude': 24.79434, 'longitude': 120.99342})
         page.get_by_role('button', name='⌖ 取得我的位置', exact=True).click()
         page.get_by_role('button', name='先核對目前結果').click()
         page.get_by_role('button', name='確認使用此位置').click()
         expect(page.get_by_text('已使用你確認的位置', exact=False)).to_be_visible()
-        page.get_by_role('button', name='距離', exact=True).click()
-        radius = page.get_by_role('combobox', name='搜尋半徑')
-        radius.click()
-        expect(page.get_by_role('option')).to_have_text([
+        radius = page.get_by_role('radiogroup', name='搜尋半徑')
+        expect(radius.get_by_role('radio')).to_have_text([
             '不限距離', '100 公尺', '300 公尺', '500 公尺', '1 公里', '3 公里', '5 公里', '自訂距離',
         ])
-        page.get_by_role('option', name='100 公尺', exact=True).click()
+        radius.get_by_role('radio', name='100 公尺', exact=True).click()
         expect(page.get_by_text('8 間符合條件 · 8 間可推薦', exact=True)).to_be_visible()
-        menu = page.get_by_role('button', name='距離 · 100 公尺', exact=True)
-        menu.click()
+        expect(radius.get_by_role('radio', name='100 公尺')).to_be_checked()
         page.get_by_text('查看半徑範圍', exact=True).click()
         expect(page.locator('.radius-marker')).to_have_count(8)
         expect(page.locator('.wheel-entries li')).to_have_count(8)
-        menu.click()
-        radius.click()
-        page.get_by_role('option', name='自訂距離', exact=True).click()
+        radius.get_by_role('radio', name='自訂距離', exact=True).click()
         field = page.get_by_role('spinbutton', name='自訂半徑（公尺）')
         field.fill('700')
         field.press('Enter')
         expect(page.get_by_text('71 間符合條件 · 71 間可推薦', exact=True)).to_be_visible()
-        page.get_by_role('button', name='距離 · 700 公尺', exact=True).click()
+        expect(field).to_have_value('700')
         expect(page.locator('.wheel-entries li')).to_have_count(71)
         page.get_by_role('button', name='清除位置', exact=True).click()
         expect(page.get_by_text('119 間符合條件 · 119 間可推薦', exact=True)).to_be_visible()
         expect(page.locator('.radius-diagram')).to_have_count(0)
+        expect(radius.get_by_role('radio', name='不限距離')).to_be_checked()
+        expect(radius.get_by_role('radio', name='100 公尺')).to_be_disabled()
         expect(page.locator('.wheel-entries li')).to_have_count(119)
         browser.close()
 
@@ -96,12 +99,11 @@ def test_granted_location_google_points_nearest_sort_and_clear(location_site, vi
         page.on('pageerror',lambda error: errors.append(str(error)))
         page.add_init_script('''window.geoRequests=0;const original=navigator.geolocation.watchPosition.bind(navigator.geolocation);navigator.geolocation.watchPosition=(...args)=>{window.geoRequests++;return original(...args);};''')
         try:
-            page.goto(location_site)
+            _open_location_page(page, location_site)
             cards=page.locator('.st-key-catalog_grid')
             headings=cards.locator('.food-card h3')
             expect(headings).to_have_count(6)
             initial_order=headings.all_text_contents()
-            page.get_by_text('⌖ 找離我近的餐廳',exact=True).click()
             locate=page.get_by_role('button',name='⌖ 取得我的位置',exact=True)
             expect(locate).to_be_visible(timeout=30000)
             assert page.evaluate('window.geoRequests')==0
@@ -112,7 +114,11 @@ def test_granted_location_google_points_nearest_sort_and_clear(location_site, vi
             expect(headings).to_have_text(initial_order)
             page.get_by_role('button', name='確認使用此位置').click()
             expect(page.get_by_text('裝置回報精度約 ±5 公尺。定位未通過穩定性檢查',exact=False)).to_be_visible(timeout=20000)
-            expect(page.get_by_text('目前 119/119 間餐廳可計算距離。',exact=True)).to_be_visible()
+            # Streamlit keeps the previous location panel until the rerun finishes.
+            expect(page.get_by_test_id('stApp')).to_have_attribute('data-test-script-state', 'notRunning')
+            coverage = page.get_by_text('目前 119/119 間餐廳可計算距離。', exact=True)
+            expect(coverage).to_have_count(1)
+            expect(coverage).to_be_visible()
             for name, value in [('包子商行','24.81,120.97'),('麥當勞','https://www.google.com/maps/place/test/@1,2,15z/data=!3d24.8001!4d120.97')]:
                 page.get_by_role('button',name='設定餐廳位置',exact=True).click()
                 dialog=page.get_by_role('dialog')
@@ -148,8 +154,7 @@ def test_denied_and_timeout_do_not_replace_catalog(location_site,code,text):
         page=browser.new_page()
         page.add_init_script(f"navigator.geolocation.watchPosition=(ok,fail)=>fail({{code:{code}}});")
         try:
-            page.goto(location_site)
-            page.get_by_text('⌖ 找離我近的餐廳',exact=True).click()
+            _open_location_page(page, location_site)
             locate=page.get_by_role('button',name='⌖ 取得我的位置',exact=True)
             expect(locate).to_be_visible(timeout=30000)
             locate.click()
@@ -166,8 +171,7 @@ def test_clear_cancels_an_inflight_location_request(location_site):
         page=browser.new_page()
         page.add_init_script('navigator.geolocation.watchPosition=(ok)=>setTimeout(()=>ok({coords:{latitude:24.8,longitude:120.97,accuracy:5}}),800);')
         try:
-            page.goto(location_site)
-            page.get_by_text('⌖ 找離我近的餐廳',exact=True).click()
+            _open_location_page(page, location_site)
             locate=page.get_by_role('button',name='⌖ 取得我的位置',exact=True)
             expect(locate).to_be_visible(timeout=30000)
             locate.click()
@@ -196,8 +200,7 @@ def test_location_agreement_and_manual_correction(location_site):
             };
         """)
         try:
-            page.goto(location_site)
-            page.get_by_text('⌖ 找離我近的餐廳', exact=True).click()
+            _open_location_page(page, location_site)
             page.get_by_role('button', name='⌖ 取得我的位置').click()
             assert page.evaluate('window.options.enableHighAccuracy && window.options.maximumAge === 0')
             page.evaluate("""() => {
