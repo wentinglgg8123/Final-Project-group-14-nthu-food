@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 from streamlit.testing.v1 import AppTest
 
@@ -41,3 +42,26 @@ def test_holiday_master_switch_disables_every_control(monkeypatch):
     assert not any(button.key == "snowman" for button in page.button)
     assert not any(toggle.key == "disable_holiday" for toggle in page.toggle)
     assert "snowfall" not in page.session_state
+
+
+def test_snow_updates_in_running_streamlit_session(monkeypatch, tmp_path):
+    script = tmp_path / "holiday.js"
+    register = Mock(side_effect=[Mock(), Mock()])
+    monkeypatch.setattr(holiday, "_SNOW_SCRIPT", script)
+    monkeypatch.setattr(holiday, "component", register)
+    monkeypatch.setattr(holiday.st, "toggle", lambda *args, **kwargs: False)
+
+    holiday._snow_component.cache_clear()
+    try:
+        script.write_text("export default function () { /* old */ }", encoding="utf-8")
+        holiday.render_effects()
+        holiday.render_effects()
+        assert register.call_count == 1
+        updated = "export default function () { /* new */ }"
+        script.write_text(updated, encoding="utf-8")
+        holiday.render_effects()
+        first, second = register.call_args_list
+        assert first.args[0] != second.args[0]
+        assert second.kwargs["js"] == updated
+    finally:
+        holiday._snow_component.cache_clear()

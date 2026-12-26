@@ -1,5 +1,7 @@
 """Optional winter decorations and a draw independent of recommendation history."""
 
+from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 from random import SystemRandom
 
@@ -11,12 +13,19 @@ from .models import Restaurant
 
 HOLIDAY_ENABLED = True
 
-_snow = component(
-    "holiday_snow",
-    html='<div class="holiday-snow" aria-hidden="true"></div>',
-    js=(Path(__file__).resolve().parents[1] / "static" / "holiday.js").read_text(encoding="utf-8"),
-    isolate_styles=False,
-)
+_SNOW_SCRIPT = Path(__file__).resolve().parents[1] / "static" / "holiday.js"
+
+
+@lru_cache(maxsize=8)
+def _snow_component(script: str):
+    # Like the wheel, refresh changed JavaScript even if Streamlit keeps Python loaded.
+    version = sha256(script.encode("utf-8")).hexdigest()[:16]
+    return component(
+        f"holiday_snow_{version}",
+        html='<div class="holiday-snow" aria-hidden="true"></div>',
+        js=script,
+        isolate_styles=False,
+    )
 
 
 def render_snowman() -> bool:
@@ -28,7 +37,8 @@ def render_snowman() -> bool:
 def render_effects() -> None:
     if HOLIDAY_ENABLED:
         disabled = st.toggle("關閉節日特效", key="disable_holiday", width="content")
-        _snow(key="snowfall", width="content", data={"disabled": disabled})
+        snow = _snow_component(_SNOW_SCRIPT.read_text(encoding="utf-8"))
+        snow(key="snowfall", width="content", data={"disabled": disabled})
 
 
 def snowman_pick(candidates: list[Restaurant], favorite_ids: frozenset[str] | None) -> str:
