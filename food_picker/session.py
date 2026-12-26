@@ -80,9 +80,16 @@ class PickerSession:
     def choose_recommended(
         self, filters: Filters, preferences: RecommendationPreferences,
         rng: Random | None = None,
+        *, favorite_only: bool = False,
     ) -> Restaurant | None:
         eligible = [restaurant for restaurant in self.candidates(filters) if not restaurant.is_closed]
-        ranked = rank_restaurants(eligible, preferences, self.user_location)
+        ranked = rank_restaurants(
+            eligible,
+            preferences,
+            self.user_location,
+            filters=filters,
+            favorite_only=favorite_only,
+        )
         top_score = ranked[0].score if ranked else None
         top_ranked = [
             item.restaurant for item in ranked

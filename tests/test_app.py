@@ -168,6 +168,7 @@ def test_location_genre_price_and_occasion_filters_combine_on_actual_data(app):
     app.run()
     assert not app.exception
     assert names(app) == ["麥當勞"]
+    assert any("偏好符合度 100/100" in item.value for item in app.markdown)
     app.button(key="pick_meal").click().run()
     selected = app.session_state["picker"].selected
     assert selected.name == "麥當勞"
@@ -213,6 +214,7 @@ def test_any_selected_context_and_pace_match_within_their_groups(app):
     app.run()
     assert not app.exception
     assert names(app) == ["測試旗標完整店", "測試缺少節奏店"]
+    assert any("偏好符合度 100/100" in item.value for item in app.markdown)
     app.button(key="pick_meal").click().run()
     assert app.session_state["picker"].selected.name in {
         "測試旗標完整店", "測試缺少節奏店",

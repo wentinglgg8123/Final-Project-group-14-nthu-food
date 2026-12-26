@@ -64,6 +64,75 @@ def test_budget_only_preference_ranks_by_price_without_location():
     assert [item.restaurant for item in ranked] == [on_budget, cheap]
 
 
+def test_half_level_price_data_is_scored_without_rounding():
+    half_level = restaurant("半級價位", price_level=1.5)
+    next_level = restaurant("下一級", price_level=2)
+
+    ranked = rank_restaurants(
+        [next_level, half_level],
+        RecommendationPreferences(
+            budget_level=1.5, distance_weight=0, price_weight=5,
+        ),
+    )
+
+    assert ranked[0].restaurant == half_level
+    assert ranked[0].score == 100
+    assert ranked[1].score == 87.5
+
+
+def test_selected_occasion_and_pace_preferences_are_scored():
+    matching = replace(
+        restaurant("符合偏好", price_level=None),
+        one_person=True,
+        fast_serve=True,
+    )
+    nonmatching = replace(
+        restaurant("不符合偏好", price_level=None),
+        one_person=False,
+        fast_serve=False,
+    )
+
+    ranked = rank_restaurants(
+        [nonmatching, matching],
+        RecommendationPreferences(),
+        filters=Filters(one_person=True, fast_serve=True),
+    )
+
+    assert {item.restaurant.id: item.score for item in ranked} == {
+        "符合偏好": 100,
+        "不符合偏好": 0,
+    }
+
+
+def test_location_cuisine_and_half_price_filters_contribute_to_fit_score():
+    matching = replace(
+        restaurant("符合偏好", price_level=1.5),
+        location="Gongguan",
+        genre="Bento",
+    )
+    nonmatching = replace(
+        restaurant("不符合偏好", price_level=2),
+        location="Shida",
+        genre="Ramen",
+    )
+
+    ranked = rank_restaurants(
+        [nonmatching, matching],
+        RecommendationPreferences(),
+        filters=Filters(
+            locations=("Gongguan",),
+            categories=("便當",),
+            price_levels=(1,),
+        ),
+    )
+
+    scores = {item.restaurant.id: item.score for item in ranked}
+    assert scores["符合偏好"] == 92.5
+    assert scores["不符合偏好"] == 0
+    matching_reasons = next(item.reasons for item in ranked if item.restaurant == matching)
+    assert "價格範圍偏好符合度 88 分" in matching_reasons
+
+
 def test_missing_price_does_not_reduce_the_score_from_available_distance():
     known_price = restaurant("已知價位", price_level=3)
     unknown_price = restaurant("未提供價位", price_level=None)

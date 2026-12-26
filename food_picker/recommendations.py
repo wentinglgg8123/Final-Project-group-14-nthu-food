@@ -2,8 +2,9 @@
 
 from dataclasses import dataclass
 
+from .catalog import filter_restaurants
 from .distance import UserLocation, straight_line_meters
-from .models import Restaurant
+from .models import Filters, Restaurant
 
 DISTANCE_SCORE_METERS = 5_000
 PRICE_SCORE_PER_LEVEL = 25
@@ -42,8 +43,102 @@ def rank_restaurants(
     restaurants: list[Restaurant],
     preferences: RecommendationPreferences,
     origin: UserLocation | None = None,
+    *,
+    filters: Filters | None = None,
+    favorite_only: bool = False,
 ) -> list[RankedRestaurant]:
-    """Rank by a weighted mean of known distance and price-fit signals."""
+    """Rank by available location, budget, and selected-filter fit signals."""
+    filter_factors: list[tuple[str, dict[str, float], int]] = []
+
+    def add_filter_factor(label: str, selected_filters: Filters, weight: int = 1) -> None:
+        matched_ids = {
+            restaurant.id
+            for restaurant in filter_restaurants(restaurants, selected_filters)
+        }
+        filter_factors.append((
+            label,
+            {
+                restaurant.id: 100.0 if restaurant.id in matched_ids else 0.0
+                for restaurant in restaurants
+            },
+            weight,
+        ))
+
+    if filters is not None:
+        if (
+            filters.area != "all"
+            or filters.location != "all"
+            or filters.locations
+        ):
+            add_filter_factor(
+                "地點",
+                Filters(
+                    area=filters.area,
+                    location=filters.location,
+                    locations=filters.locations,
+                ),
+            )
+        if filters.category != "all" or filters.categories:
+            add_filter_factor(
+                "料理",
+                Filters(category=filters.category, categories=filters.categories),
+            )
+        if filters.excluded_categories:
+            add_filter_factor(
+                "排除料理",
+                Filters(excluded_categories=filters.excluded_categories),
+            )
+        if filters.one_person or filters.dating or filters.gathering:
+            add_filter_factor(
+                "用餐情境",
+                Filters(
+                    one_person=filters.one_person,
+                    dating=filters.dating,
+                    gathering=filters.gathering,
+                ),
+            )
+        if filters.fast_serve or filters.slow_eat:
+            add_filter_factor(
+                "用餐節奏",
+                Filters(fast_serve=filters.fast_serve, slow_eat=filters.slow_eat),
+            )
+        if filters.price_levels or filters.max_price_level is not None or filters.max_price is not None:
+            price_filters = Filters(
+                price_levels=filters.price_levels,
+                max_price_level=filters.max_price_level,
+                max_price=filters.max_price,
+            )
+            matching_ids = {
+                restaurant.id
+                for restaurant in filter_restaurants(restaurants, price_filters)
+            }
+            filter_factors.append((
+                "價格範圍",
+                {
+                    restaurant.id: (
+                        max(
+                            0.0,
+                            100 - PRICE_SCORE_PER_LEVEL * min(
+                                abs(restaurant.price_level - target)
+                                for target in filters.price_levels
+                            ),
+                        )
+                        if restaurant.id in matching_ids
+                        and filters.price_levels
+                        and restaurant.price_level is not None
+                        else 100.0 if restaurant.id in matching_ids else 0.0
+                    )
+                    for restaurant in restaurants
+                },
+                preferences.price_weight,
+            ))
+    if favorite_only:
+        filter_factors.append((
+            "收藏清單",
+            {restaurant.id: 100.0 for restaurant in restaurants},
+            1,
+        ))
+
     ranked: list[tuple[float, int, Restaurant, tuple[str, ...]]] = []
     for index, restaurant in enumerate(restaurants):
         weighted_score = 0.0
@@ -88,6 +183,12 @@ def rank_restaurants(
                     f"價位 {level:g} 級、目標 {preferences.budget_level:g} 級"
                     f"（符合度 {price_score:.0f} 分）"
                 )
+        for label, scores, weight in filter_factors:
+            if weight:
+                fit = scores[restaurant.id]
+                weighted_score += fit * weight
+                total_weight += weight
+                reasons.append(f"{label}偏好符合度 {fit:.0f} 分")
         score = weighted_score / total_weight if total_weight else 0.0
         if not total_weight:
             reasons.append("沒有可用的偏好資料，所有候選同分")

@@ -155,7 +155,11 @@ def pick_meal() -> None:
     previous_id = state.selected.id if state.selected else None
     weighted_mode = st.session_state.get("weighted_recommendation_mode", True)
     if weighted_mode:
-        selected = draw_state.choose_recommended(filters, read_recommendation_preferences())
+        selected = draw_state.choose_recommended(
+            filters,
+            read_recommendation_preferences(),
+            favorite_only=favorite_ids is not None,
+        )
     else:
         selected = draw_state.choose(filters)
     state.selected, state.history = draw_state.selected, draw_state.history
@@ -441,8 +445,8 @@ def render_recommendation_preferences() -> RecommendationPreferences:
             help="選擇預算目標後才生效；0 代表不納入預算，未提供價位不扣分。",
         )
         st.caption(
-            "距離只有在已定位且店家有座標時才計分；價格只有指定預算且店家有價位時才計分。"
-            "沒有可用偏好時所有候選同分；權重可設為 0–5，分數不是店家評價。"
+            "已選地點、料理、價格範圍、用餐情境、節奏與收藏限制都會計入符合度；"
+            "距離與預算依權重計分，缺少座標或價位時不扣分。沒有可用偏好時所有候選同分；分數不是店家評價。"
         )
     return read_recommendation_preferences()
 
@@ -502,14 +506,20 @@ def render_recommendation(
             "加權推薦",
             value=True,
             key="weighted_recommendation_mode",
-            help="開啟時依距離與預算偏好排序；關閉時從符合條件的餐廳中隨機抽選。",
+            help="開啟時依已選偏好、距離與預算計算符合度；關閉時從符合條件的餐廳中隨機抽選。",
             width="content",
         )
     preferences = render_recommendation_preferences() if weighted_mode else None
     favorite_ids = favorite_draw_ids()
     eligible = [r for r in candidates if not r.is_closed and (favorite_ids is None or r.id in favorite_ids)]
     ranked = (
-        rank_restaurants(eligible, preferences, state.user_location)
+        rank_restaurants(
+            eligible,
+            preferences,
+            state.user_location,
+            filters=filters,
+            favorite_only=favorite_ids is not None,
+        )
         if preferences is not None else []
     )
     top_ranked = (
@@ -584,7 +594,7 @@ def render_recommendation(
             if ranked and all(item.score == ranked[0].score for item in ranked):
                 st.caption("目前所有候選符合度相同，會在其中等機率抽選。")
             else:
-                st.caption("依你的距離與預算權重排序；同分時依名單順序。")
+                st.caption("依距離、預算與已選偏好計算符合度；同分時依名單順序。")
             for index, item in enumerate(ranked[:5], start=1):
                 st.markdown(f"**{index}. {escape(item.restaurant.name)}** · 偏好符合度 {item.score:.0f}/100")
                 st.caption(" · ".join(item.reasons))
